@@ -43,6 +43,19 @@ def _hash_content(obj: Any) -> str:
     return hashlib.sha256(_canonical(obj).encode("utf-8")).hexdigest()
 
 
+def _snapshot_refs(conn: sqlite3.Connection, snapshot_id: int | None) -> set[str]:
+    if snapshot_id is None:
+        return set()
+    row = conn.execute("SELECT data_json FROM stage_snapshots WHERE id = ?", (int(snapshot_id),)).fetchone()
+    if row is None:
+        return set()
+    try:
+        data = json.loads(row["data_json"] or "{}")
+    except ValueError:
+        return set()
+    return {str(f.get("id")) for f in data.get("facts", []) if isinstance(f, dict) and f.get("id")}
+
+
 def _today() -> date:
     return timeutil.utcnow().astimezone(timeutil.SHANGHAI).date()
 
@@ -177,6 +190,9 @@ def _summary(row: sqlite3.Row, task_count: int | None = None) -> dict:
         "effective_from": row["effective_from"],
         "ai_invocation_id": row["ai_invocation_id"],
         "based_on_version_id": row["based_on_version_id"],
+        "change_type": row["change_type"] if "change_type" in row.keys() else "initial",
+        "source_snapshot_id": row["source_snapshot_id"] if "source_snapshot_id" in row.keys() else None,
+        "source_analysis_id": row["source_analysis_id"] if "source_analysis_id" in row.keys() else None,
         "superseded_by_version_id": row["superseded_by_version_id"],
         "task_count": task_count if task_count is not None else None,
     }
@@ -195,6 +211,9 @@ def _audit_summary(row: sqlite3.Row, tasks: list[dict]) -> dict:
         "review_date": row["review_date"],
         "task_codes": [t["task_code"] for t in tasks],
         "ai_invocation_id": row["ai_invocation_id"],
+        "change_type": row["change_type"] if "change_type" in row.keys() else "initial",
+        "source_snapshot_id": row["source_snapshot_id"] if "source_snapshot_id" in row.keys() else None,
+        "source_analysis_id": row["source_analysis_id"] if "source_analysis_id" in row.keys() else None,
         "submitted_by_account_id": row["submitted_by_account_id"],
     }
 
@@ -264,10 +283,14 @@ def get_plan_detail(conn: sqlite3.Connection, plan_id: int, account: sqlite3.Row
     tasks = _load_tasks(conn, plan_id)
     content = _content_from_row(row, tasks)
     content_with_meta = {**content, "id": row["id"], "version_no": row["version_no"], "status": row["status"]}
-    prev = conn.execute(
-        "SELECT * FROM plan_versions WHERE patient_id = ? AND version_no < ? ORDER BY version_no DESC LIMIT 1",
-        (int(row["patient_id"]), int(row["version_no"])),
-    ).fetchone()
+    # 调整草案优先与它的基准生效版本比较；普通版本与上一版本比较。
+    if row["based_on_version_id"] is not None:
+        prev = conn.execute("SELECT * FROM plan_versions WHERE id = ?", (int(row["based_on_version_id"]),)).fetchone()
+    else:
+        prev = conn.execute(
+            "SELECT * FROM plan_versions WHERE patient_id = ? AND version_no < ? ORDER BY version_no DESC LIMIT 1",
+            (int(row["patient_id"]), int(row["version_no"])),
+        ).fetchone()
     diff = None
     if prev is not None:
         prev_tasks = _load_tasks(conn, int(prev["id"]))
@@ -357,7 +380,7 @@ def _allowed_evidence_refs(conn: sqlite3.Connection, patient_id: int) -> set[str
     return refs
 
 
-def _normalize_content(conn: sqlite3.Connection, patient_id: int, raw: Any, *, source: str) -> dict:
+def _normalize_content(conn: sqlite3.Connection, patient_id: int, raw: Any, *, source: str, extra_allowed_refs: set[str] | None = None) -> dict:
     if hasattr(raw, "model_dump"):
         data = raw.model_dump()
     elif isinstance(raw, dict):
@@ -379,6 +402,8 @@ def _normalize_content(conn: sqlite3.Connection, patient_id: int, raw: Any, *, s
     if not isinstance(raw_tasks, list) or not (1 <= len(raw_tasks) <= 8):
         raise ApiError(422, "INVALID_PLAN_TASK", "计划任务需为 1–8 项")
     allowed_refs = _allowed_evidence_refs(conn, patient_id)
+    if extra_allowed_refs:
+        allowed_refs |= set(extra_allowed_refs)
 
     # 第一遍：先登记所有显式 task_code，避免自动编号与之冲突
     used_codes: set[str] = set()
@@ -513,6 +538,9 @@ def _create_draft(
     reason: str | None = None,
     ai_invocation_id: int | None = None,
     based_on_version_id: int | None = None,
+    change_type: str = "initial",
+    source_snapshot_id: int | None = None,
+    source_analysis_id: int | None = None,
     request=None,
 ) -> dict:
     now = timeutil.now_iso()
@@ -524,14 +552,14 @@ def _create_draft(
             INSERT INTO plan_versions(patient_id, version_no, status, source, overall_goal, start_date, end_date,
                                       review_date, precautions, change_summary, open_questions_json,
                                       created_by_account_id, created_at, updated_by_account_id, updated_at,
-                                      ai_invocation_id, based_on_version_id)
-            VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                      ai_invocation_id, based_on_version_id, change_type, source_snapshot_id, source_analysis_id)
+            VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 int(patient["id"]), version_no, source, content["overall_goal"], content["start_date"], content["end_date"],
                 content["review_date"], content["precautions"], content["change_summary"],
                 json.dumps(content["open_questions"], ensure_ascii=False), int(account["id"]), now, int(account["id"]), now,
-                ai_invocation_id, based_on_version_id,
+                ai_invocation_id, based_on_version_id, change_type, source_snapshot_id, source_analysis_id,
             ),
         )
         plan_id = int(cur.lastrowid)
@@ -562,7 +590,8 @@ def create_manual_draft(conn: sqlite3.Connection, account: sqlite3.Row, patient:
 
 
 def update_draft(conn: sqlite3.Connection, account: sqlite3.Row, plan_id: int, payload, request=None) -> dict:
-    content = _normalize_content(conn, int(_get_version(conn, plan_id)["patient_id"]), payload, source="manual")
+    initial_row = _get_version(conn, plan_id)
+    content = _normalize_content(conn, int(initial_row["patient_id"]), payload, source="manual", extra_allowed_refs=_snapshot_refs(conn, initial_row["source_snapshot_id"] if "source_snapshot_id" in initial_row.keys() else None))
     now = timeutil.now_iso()
     with transaction(conn, immediate=True):
         row = _get_version(conn, plan_id)
@@ -710,7 +739,7 @@ def submit_plan(conn: sqlite3.Connection, account: sqlite3.Row, plan_id: int, re
         content = _content_from_row(row, tasks)
         # 提交前再次按当前数据库事实校验（证据引用、结构、日期）；不改变内容
         # 提交时按通用结构校验（AI 证据规则已在生成时严格校验；人工编辑后仍需真实引用但不再阻断缺证据的补充任务）
-        normalized = _normalize_content(conn, int(patient["id"]), content, source="manual")
+        normalized = _normalize_content(conn, int(patient["id"]), content, source="manual", extra_allowed_refs=_snapshot_refs(conn, row["source_snapshot_id"] if "source_snapshot_id" in row.keys() else None))
         if normalized != content:
             # 保存时已规范化；若出现差异说明存储内容不一致，拒绝提交以防冻结不一致内容
             raise ApiError(409, "PLAN_CONTENT_MISMATCH", "计划内容校验不一致，请联系管理员；未提交")

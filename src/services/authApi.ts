@@ -16,6 +16,7 @@ import type {
   FollowupDetail,
 } from '../types/feedback';
 import type { AdminConfigResponse, MessagesResponse, RuleConfig } from '../types/rules';
+import type { SnapshotDetail, SnapshotListResponse } from '../types/stage';
 import type {
   Account,
   AdminAccount,
@@ -213,6 +214,17 @@ export const medicalApi = {
   messages: () => apiRequest<MessagesResponse>('/medical/messages'),
   readMedicalMessage: (id: number) => apiRequest<{ message: string }>(`/medical/messages/${id}/read`, { method: 'POST' }),
   readAllMedicalMessages: () => apiRequest<{ message: string }>('/medical/messages/read-all', { method: 'POST' }),
+  snapshots: (patientId: number) => apiRequest<SnapshotListResponse>(`/medical/patients/${patientId}/snapshots`),
+  createSnapshot: (patientId: number, body: { period_start?: string; period_end?: string; refresh?: boolean; correction_reason?: string } = {}) =>
+    apiRequest<SnapshotDetail & { idempotent_replay?: boolean; message?: string }>(`/medical/patients/${patientId}/snapshots`, {
+      method: 'POST',
+      body,
+    }),
+  snapshot: (snapshotId: number) => apiRequest<{ snapshot: SnapshotDetail }>(`/medical/snapshots/${snapshotId}`),
+  analyzeSnapshot: (snapshotId: number) =>
+    apiRequest<{ message: string; analysis: import('../types/stage').StageAnalysis }>(`/medical/snapshots/${snapshotId}/analyze`, { method: 'POST' }),
+  adjustmentDraft: (analysisId: number) =>
+    apiRequest<{ message: string; plan: import('../types/plans').PlanDetail }>(`/medical/analyses/${analysisId}/adjustment-draft`, { method: 'POST' }),
 };
 
 export const adminApiExtra = {

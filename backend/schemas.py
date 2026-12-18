@@ -156,3 +156,10 @@ class FollowupResolveRequest(StrictModel):
 class ConfigUpdateRequest(StrictModel):
     config: dict
     note: str = ""
+
+
+class SnapshotCreateRequest(StrictModel):
+    period_start: str | None = None
+    period_end: str | None = None
+    refresh: bool = False
+    correction_reason: str | None = None

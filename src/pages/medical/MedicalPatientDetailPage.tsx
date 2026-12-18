@@ -441,6 +441,28 @@ export function MedicalPatientDetailPage() {
               </Link>
             </div>
           </Card>
+
+          <Card variant="subtle" padding="lg">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white text-[var(--color-primary)] flex items-center justify-center shrink-0 border border-[var(--border-light)]">
+                  <CalendarDays size={19} />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-[var(--text-primary)]">阶段评估与 AI 分析</h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    确定性聚合阶段快照（不可变）、检查反馈充分性、基于快照证据调用 LLM 做阶段分析；建议调整时可生成调整草案，仍需医护编辑、提交并显式审核后才生效。
+                  </p>
+                </div>
+              </div>
+              <Link
+                to={`/workbench/patients/${patientId}/stage`}
+                className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-xl bg-[var(--color-primary)] text-white text-sm font-semibold hover:opacity-95 shrink-0"
+              >
+                进入阶段评估
+              </Link>
+            </div>
+          </Card>
         </div>
 
         <div className="space-y-5 lg:sticky lg:top-5">

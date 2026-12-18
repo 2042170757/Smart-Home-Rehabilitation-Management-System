@@ -11,7 +11,7 @@ from fastapi import FastAPI, Request
 from . import config, db, timeutil
 from .db import get_db  # noqa: F401  (re-export for tests)
 from .errors import install_error_handlers
-from .routers import admin, auth, feedback, followups, medical, patient, plans
+from .routers import admin, auth, feedback, followups, medical, patient, plans, stage
 from .services.accounts import LoginRateLimiter, ensure_admin
 from .services import llm_gateway as llm_gateway_svc
 from .services import rules as rules_svc
@@ -41,7 +41,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="家康 · 家庭康复智能管理系统",
-        description="基于 LLM 的家庭康复智能管理系统后端（P0：账号与权限、临床资料、计划审核、反馈与规则跟进、站内消息、配置版本与 LLM 网关审计）",
+        description="基于 LLM 的家庭康复智能管理系统后端（P0 全流程：账号与权限、临床资料、计划审核、反馈与规则跟进、站内消息、阶段快照/分析/调整草案、配置版本与 LLM 网关审计）",
         version="1.1.0",
         docs_url="/api/docs",
         redoc_url=None,
@@ -69,6 +69,7 @@ def create_app() -> FastAPI:
     app.include_router(followups.medical_router)
     app.include_router(followups.patient_router)
     app.include_router(followups.admin_router)
+    app.include_router(stage.router)
 
     @app.get("/api/health", tags=["system"])
     def health():
@@ -76,7 +77,7 @@ def create_app() -> FastAPI:
             "status": "ok",
             "service": "jiakang-backend",
             "version": "1.1.0",
-            "slice": "P0-6",
+            "slice": "P0-7",
             "time": timeutil.now_iso(),
         }
 
@@ -92,7 +93,7 @@ def create_app() -> FastAPI:
             "status": "running",
             "health": "/api/health",
             "docs": "/api/docs",
-            "note": "P0 切片 1–6：账号、临床、计划审核、任务反馈与规则跟进（T-01～T-06）、同意范围内提醒调整、站内消息、管理员配置版本；阶段分析与调整草案在下一阶段接入。",
+            "note": "P0 切片 1–7：账号、临床、计划审核、任务反馈与规则跟进、站内消息、同意范围内提醒调整、阶段快照/LLM 阶段分析与调整草案审核生效；P1 为统计报告、关怀建议、预约/上门、WebRTC 视频与 CV 受控试点。",
         }
 
     # 轻量内置巡检线程：到期 + 宽限仍无反馈 → T-05 核实跟进；可用 PATROL_ENABLED=0 关闭，间隔由 PATROL_INTERVAL_SECONDS 控制。

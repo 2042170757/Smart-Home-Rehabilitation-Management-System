@@ -1,6 +1,6 @@
 # 家康后端（FastAPI + SQLite）
 
-P0 切片 1–6：账号注册审核、三类角色与对象级权限、患者档案、提醒偏好版本化、审计；临床评估、参考方案（只追加/更正）与资料完整性检查；内部结构化 LLM 网关调用与 `llm_invocations` 审计；人工/AI 计划草案、提交冻结、审核生效、唯一 active、任务实例与版本差异；任务三态反馈、患者 24h 更正、医护更正/补录、修订历史、身体不适 T-01 高优跟进与执行记录回放；T-02～T-06 规则跟进、去重冷却、随访状态机与时间线、同意范围内提醒调整、站内消息、无反馈巡检与管理员配置版本。阶段画像/LLM 阶段分析与调整草案将在下一阶段接入。
+P0 切片 1–7：账号注册审核、三类角色与对象级权限、患者档案、提醒偏好版本化、审计；临床评估、参考方案（只追加/更正）与资料完整性检查；内部结构化 LLM 网关调用与 `llm_invocations` 审计；人工/AI 计划草案、提交冻结、审核生效、唯一 active、任务实例与版本差异；任务三态反馈、患者 24h 更正、医护更正/补录、修订历史、身体不适 T-01 高优跟进与执行记录回放；T-02～T-06 规则跟进、去重冷却、随访状态机与时间线、同意范围内提醒调整、站内消息、无反馈巡检与管理员配置版本；阶段快照、充分性、LLM 阶段分析与调整草案审核生效血缘。P1 为统计报告、关怀建议、预约/上门、WebRTC 视频与 CV 受控试点等。
 
 ## 启动
 
@@ -92,6 +92,11 @@ npm run dev:all            # 后端 :8000 + Node LLM 网关 :8002 + Vite :5175
 | `POST /api/medical/patrol` | 手动执行无反馈巡检（内置线程也按间隔执行 T-05；`PATROL_ENABLED=0` 可关闭） |
 | `GET/POST /api/medical/messages*`、`GET/POST /api/patient/messages*` | 医护/患者站内消息列表、未读、标记已读/全部已读 |
 | `GET/PUT /api/admin/config` | 管理员读取/更新配置版本（规则阈值、冷却、提醒前移、自动调整开关、消息模板）；每次更新新建版本 |
+| `GET /api/medical/patients/{id}/snapshots` | 阶段快照列表 + 生效计划 + 观察窗/最小反馈配置 |
+| `POST /api/medical/patients/{id}/snapshots` | 生成阶段快照（可传 period_start/period_end/refresh/correction_reason）；确定性聚合、幂等、不可变 |
+| `GET /api/medical/snapshots/{id}` | 快照详情：聚合、证据事实、证据索引、充分性、历史分析、派生调整草案、血缘 |
+| `POST /api/medical/snapshots/{id}/analyze` | 阶段分析：充分性不足→need_more_info 不调用模型；否则调用 stage-analysis 并做证据/日期二次校验，失败降级 rule_fallback |
+| `POST /api/medical/analyses/{id}/adjustment-draft` | 仅 adjust_draft 可生成；调用 adjustment-draft，双端校验证据，生成草案 vN+1（不改原生效计划） |
 
 > 注册/登录/当前用户等返回结构见 `src/types/auth.ts` 与 `backend/schemas.py`；未列出的旧 `/api/integration/*`、家庭码与量表/打卡/处方接口已全部移除。
 
@@ -137,6 +142,16 @@ npm run dev:all            # 后端 :8000 + Node LLM 网关 :8002 + Vite :5175
 - 站内消息：`messages`；模板与 `dedupe_key` 唯一；自动提醒（`verification`）严格按患者提醒偏好（关闭/允许时段/免打扰/每日上限/最小间隔）不满足则不发，仍保留跟进并记录 `message_suppressed`；T-01 高优通知所有正常医护账号（内部待办不受患者偏好限制）并发患者不适回执；调整通知为交易性不占自动配额。患者/医护可列表与标记已读，越权 403/404。
 - 巡检：`run_patrol` 供 `POST /api/medical/patrol` 与内置守护线程（`PATROL_ENABLED` 默认 1、`PATROL_INTERVAL_SECONDS` 默认 120；测试/E2E 设 0）；仅处理 active 计划中 `scheduled_at + grace_hours < now` 且无反馈的 pending 实例；补录后不改任务状态/不自动关跟进。
 
+## 阶段快照、AI 分析与调整草案（切片 7）
+
+- 迁移 v9：`plan_versions` 增 `change_type`（initial/adjustment）、`source_snapshot_id`、`source_analysis_id`；新增 `stage_snapshots`、`stage_analyses`（均带禁止 UPDATE/DELETE 的只追加触发保护）。
+- 快照：`POST /patients/{id}/snapshots`，默认最近 `stage.period_days`（14）天、结束不晚于今天、最长 90 天；必须存在 active 计划且观察窗内 ≥1 条当前反馈；聚合 `expected_occurrences / feedback_count / completed / partial / not_completed / no_feedback_count / completion_rate / feedback_coverage / barrier_distribution / followup_count / followup_open / followup_resolved / auto_adjust_count / reconciliation`，并生成 `facts`（feedback:<id>、occurrence:<id> 仅到期无反馈、followup:<id>）与 `evidence_index`、`content_hash`；同患者+计划+观察窗+版本唯一；同窗口重复请求幂等返回既有；`refresh=true` 时内容未变返回既有，内容变化需 `correction_reason` 并生成 `version_no+1`、`supersedes_id` 指向旧快照；旧快照只读不可变。
+- 充分性：`stage.min_feedback` 默认 3；不足时 `analyze` 直接记录 `source=sufficiency_rule`、`conclusion=need_more_info`，**不调用模型、不产生 llm_invocations、不可生成草案**。
+- 阶段分析：调用网关 `stage-analysis`（仅发送快照事实/聚合、当前计划任务、患者编号/年龄、下次复评日期）；Python 二次校验结论枚举、理由非空、每条证据 ID 属于该快照 facts、`next_review_date` 与约束一致；失败/证据非法/超时/未配置等 → `stage.analysis_fallback`，写入 `source=rule_fallback, degraded=1, conclusion=need_more_info`，不生成草案；后端保留调用失败审计；成功写 `stage.analysis_created`，分析记录不可修改删除。
+- 调整草案：仅最新/指定分析 `adjust_draft` 可生成；按 base 生效计划 + 分析 + 快照 facts 调 `adjustment-draft`；Python 再校验变更/任务证据属于快照或保留任务的旧证据、日期约束、结构；通过 `plans._normalize_content(..., source=manual, extra_allowed_refs=snapshot facts)` 校验后以 `change_type=adjustment`、`based_on_version_id=生效版`、快照/分析/AI 调用 ID 保存为 draft；幂等返回既有草案；**不改原生效计划**；走既有草稿编辑→提交冻结→审核（同账号显式确认）→生效，旧版归档与未执行实例取消；新版本 `diff_from_previous` 优先对比 `based_on_version_id`；旧快照/反馈不改写。
+- 审计动作：`stage.snapshot_created`、`stage.analysis_created`、`stage.analysis_fallback`、`stage.analysis_sufficiency`、`plan.adjustment_draft_generated`；血缘可从 plan_version → source_analysis → source_snapshot → facts/feedback/followup 追溯。
+- 权限：快照/分析/调整草案仅医护；管理员与患者不可访问；待审核/拒绝患者不可见（404）。
+
 ## 测试
 
 ```bash
@@ -144,7 +159,7 @@ python -m pytest backend/tests -q       # 36 项：账号审核/会话限流/对
 node scripts/e2e.mjs                     # 隔离后端+Vite+浏览器真实点击（详见根 README）
 ```
 
-- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`、`PATROL_ENABLED=0`；当前切片 1–6 共 46 项 pytest。
+- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`、`PATROL_ENABLED=0`；当前切片 1–7 共 50 项 pytest。
 - 并发/去重/快照不可变/证据校验等约束随对应切片补充；已有权限与审计约束为后续基础。
 
 ## 目录
@@ -163,10 +178,12 @@ backend/
   services/rules.py      # T-02～T-06 规则、去重冷却、提醒调整、巡检、跟进状态机与时间线
   services/rules_config.py # 配置版本、默认阈值/模板、校验与更新
   services/messages.py   # 站内消息、模板替换、去重、偏好约束、未读/已读
+  services/stage.py      # 阶段快照聚合/幂等/不可变、充分性、阶段分析与证据校验、调整草案生成
   routers/auth.py|admin.py|patient.py|medical.py
   routers/plans.py       # /api/medical/plans/* 与 /api/patient/plan
   routers/feedback.py    # /api/patient/task-instances|feedback|history 与 /api/medical/followups|feedback-history|feedback
   routers/followups.py   # 跟进详情/状态机/巡检/消息与 /api/admin/config
+  routers/stage.py       # 阶段快照、阶段分析、调整草案接口
   seed.py                 # 合成演示种子 / --reset / --force
   tests/                  # pytest
 ```

@@ -21,6 +21,8 @@ import { MedicalPlanPage } from './pages/medical/MedicalPlanPage';
 import { MedicalPatientFeedbackPage } from './pages/medical/MedicalPatientFeedbackPage';
 import { MedicalFollowupsPage } from './pages/medical/MedicalFollowupsPage';
 import { MedicalFollowupDetailPage } from './pages/medical/MedicalFollowupDetailPage';
+import { MedicalPatientStagePage } from './pages/medical/MedicalPatientStagePage';
+import { MedicalSnapshotPage } from './pages/medical/MedicalSnapshotPage';
 import { AdminConfigPage } from './pages/admin/AdminConfigPage';
 import { AdminAccountsPage } from './pages/admin/AdminAccountsPage';
 import { BrandMark } from './components/BrandMark';
@@ -104,6 +106,8 @@ function AppRoutes() {
       <Route path="/workbench/patients/:patientId/feedback" element={<RoleGate role="medical"><MedicalPatientFeedbackPage /></RoleGate>} />
       <Route path="/workbench/followups" element={<RoleGate role="medical"><MedicalFollowupsPage /></RoleGate>} />
       <Route path="/workbench/followups/:followupId" element={<RoleGate role="medical"><MedicalFollowupDetailPage /></RoleGate>} />
+      <Route path="/workbench/patients/:patientId/stage" element={<RoleGate role="medical"><MedicalPatientStagePage /></RoleGate>} />
+      <Route path="/workbench/snapshots/:snapshotId" element={<RoleGate role="medical"><MedicalSnapshotPage /></RoleGate>} />
       <Route path="/admin" element={<RoleGate role="admin"><Navigate to="/admin/accounts" replace /></RoleGate>} />
       <Route path="/admin/accounts" element={<RoleGate role="admin"><AdminAccountsPage /></RoleGate>} />
       <Route path="/admin/config" element={<RoleGate role="admin"><AdminConfigPage /></RoleGate>} />

@@ -42,6 +42,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "account_rejected": {"title": "账号审核未通过", "body": "很抱歉，你的账号注册未通过：{reason}"},
         "new_registration": {"title": "新的账号注册申请", "body": "{display_name}（{username}）提交了{role_label}注册申请，请到账号管理审核。"},
     },
+    "stage": {"min_feedback": 3, "period_days": 14},
 }
 TEMPLATE_KEYS = tuple(DEFAULT_CONFIG["message_templates"].keys())
 
@@ -112,7 +113,15 @@ def validate_config(raw: Any, base: dict | None = None) -> dict:
             if len(title) > 80 or len(body) > 500:
                 raise ApiError(422, "INVALID_CONFIG", f"消息模板 {key} 标题不能超过 80 字、正文不能超过 500 字")
             templates[key] = {"title": title, "body": body}
-    return {"barriers": barriers, "rules": rules, "message_templates": templates}
+    stage = copy.deepcopy(base.get("stage", {"min_feedback": 3, "period_days": 14}))
+    if "stage" in raw:
+        if not isinstance(raw["stage"], dict):
+            raise ApiError(422, "INVALID_CONFIG", "stage 必须为对象")
+        stage = {
+            "min_feedback": _int(raw["stage"].get("min_feedback", stage.get("min_feedback", 3)), "阶段分析最小有效反馈数", 1, 20),
+            "period_days": _int(raw["stage"].get("period_days", stage.get("period_days", 14)), "默认阶段观察窗天数", 1, 90),
+        }
+    return {"barriers": barriers, "rules": rules, "message_templates": templates, "stage": stage}
 
 
 def _public(row: sqlite3.Row) -> dict:

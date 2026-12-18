@@ -504,4 +504,53 @@ MIGRATIONS = [
         CREATE INDEX idx_messages_recipient ON messages(recipient_account_id, is_read, created_at DESC);
         """,
     ),
+    (
+        9,
+        "stage_snapshots_analyses_and_adjustment_lineage",
+        """
+        ALTER TABLE plan_versions ADD COLUMN change_type TEXT NOT NULL DEFAULT 'initial';
+        ALTER TABLE plan_versions ADD COLUMN source_snapshot_id INTEGER;
+        ALTER TABLE plan_versions ADD COLUMN source_analysis_id INTEGER;
+
+        CREATE TABLE stage_snapshots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id INTEGER NOT NULL REFERENCES patients(id),
+            plan_version_id INTEGER NOT NULL REFERENCES plan_versions(id),
+            version_no INTEGER NOT NULL,
+            period_start TEXT NOT NULL,
+            period_end TEXT NOT NULL,
+            supersedes_id INTEGER REFERENCES stage_snapshots(id),
+            correction_reason TEXT,
+            data_json TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            created_by_account_id INTEGER NOT NULL REFERENCES accounts(id),
+            created_at TEXT NOT NULL,
+            UNIQUE (patient_id, plan_version_id, period_start, period_end, version_no)
+        );
+        CREATE INDEX idx_stage_snapshots_patient ON stage_snapshots(patient_id, created_at DESC, id DESC);
+        CREATE TRIGGER trg_stage_snapshots_no_update BEFORE UPDATE ON stage_snapshots BEGIN SELECT RAISE(ABORT, 'stage snapshots are immutable'); END;
+        CREATE TRIGGER trg_stage_snapshots_no_delete BEFORE DELETE ON stage_snapshots BEGIN SELECT RAISE(ABORT, 'stage snapshots are immutable'); END;
+
+        CREATE TABLE stage_analyses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            snapshot_id INTEGER NOT NULL REFERENCES stage_snapshots(id),
+            patient_id INTEGER NOT NULL REFERENCES patients(id),
+            source TEXT NOT NULL CHECK (source IN ('llm', 'rule_fallback', 'sufficiency_rule')),
+            conclusion TEXT NOT NULL CHECK (conclusion IN ('continue', 'need_more_info', 'adjust_draft')),
+            summary TEXT NOT NULL,
+            reasons_json TEXT NOT NULL DEFAULT '[]',
+            next_review_date TEXT NOT NULL,
+            missing_info_json TEXT NOT NULL DEFAULT '[]',
+            model TEXT,
+            prompt_version TEXT,
+            degraded INTEGER NOT NULL DEFAULT 0,
+            llm_invocation_id INTEGER REFERENCES llm_invocations(id),
+            created_by_account_id INTEGER NOT NULL REFERENCES accounts(id),
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_stage_analyses_snapshot ON stage_analyses(snapshot_id, created_at DESC, id DESC);
+        CREATE TRIGGER trg_stage_analyses_no_update BEFORE UPDATE ON stage_analyses BEGIN SELECT RAISE(ABORT, 'stage analyses are immutable'); END;
+        CREATE TRIGGER trg_stage_analyses_no_delete BEFORE DELETE ON stage_analyses BEGIN SELECT RAISE(ABORT, 'stage analyses are immutable'); END;
+        """,
+    ),
 ]

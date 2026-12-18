@@ -114,10 +114,10 @@ export function AppShell({ children }: AppShellProps) {
           <div className="rounded-2xl bg-[var(--bg-subtle)] px-3 py-3">
             <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
               <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--color-primary)]" />
-              当前阶段：账号、档案、临床、计划、反馈与规则跟进
+              当前阶段：P0 闭环（账号→临床→计划→反馈→规则→阶段分析）
             </div>
             <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-tertiary)]">
-              阶段画像、证据校验与计划调整审核将随下一阶段开放。
+              P1 将开放：统计报告、关怀建议、预约/上门、WebRTC 视频与 CV 受控试点。
             </p>
           </div>
           <div className="flex items-center gap-3 px-1">

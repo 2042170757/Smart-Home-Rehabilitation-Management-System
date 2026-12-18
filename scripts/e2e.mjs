@@ -663,6 +663,61 @@ async function main() {
     check('管理员修改规则阈值并保存为新配置版本 v2，历史版本 v1 保留', (await admin.getByText('当前生效').count()) > 0 && (await admin.getByText('v1', { exact: true }).count()) > 0);
     await admin.screenshot({ path: path.join(ARTIFACT_DIR, '15e-admin-config-v2.png'), fullPage: true });
 
+    // 16. 阶段快照（确定性聚合/不可变/充分性）→ LLM 阶段分析（证据校验）→ 调整草案 → 提交审核生效 → 患者新计划
+    await gotoAndSettle(medical, `/workbench/patients/${e2ePatientId}`);
+    await waitForText(medical, '患者档案');
+    await medical.getByRole('link', { name: '进入阶段评估' }).click();
+    await medical.waitForURL('**/workbench/patients/*/stage', { timeout: 10000 });
+    await waitForText(medical, '阶段评估与 AI 分析');
+    await waitForText(medical, '生成阶段快照');
+    check('患者近 3 条反馈与当前生效计划可生成阶段快照', (await medical.getByRole('button', { name: '生成阶段快照' }).count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '16a-medical-stage.png'), fullPage: true });
+    await medical.getByRole('button', { name: '生成阶段快照' }).click();
+    await medical.waitForURL('**/workbench/snapshots/**', { timeout: 15000 });
+    await waitForText(medical, '阶段快照 v1');
+    await waitForText(medical, '确定性聚合');
+    await waitForText(medical, '充分性通过');
+    await waitForText(medical, '证据事实');
+    await waitForText(medical, /feedback:\d+/);
+    check('阶段快照聚合完成：充分性通过、证据索引与事实可追溯', (await medical.getByText('充分性通过').count()) > 0 && (await medical.getByText(/feedback:\d+/).count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '16b-snapshot-detail.png'), fullPage: true });
+
+    await medical.getByRole('button', { name: 'AI 阶段分析' }).click();
+    await waitForText(medical, '最新分析');
+    await waitForText(medical, '建议调整计划');
+    await waitForText(medical, 'DeepSeek 结构化分析');
+    await waitForText(medical, '下次复评日期');
+    check('LLM 阶段分析返回“建议调整计划”，理由引用快照内真实证据 ID', (await medical.getByText(/feedback:\d+/).count()) > 2 && (await medical.getByText('建议调整计划').count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '16c-snapshot-analysis.png'), fullPage: true });
+
+    await medical.getByRole('button', { name: '生成调整草案' }).click();
+    await medical.waitForURL('**/workbench/plans/**', { timeout: 20000 });
+    await waitForText(medical, 'v3 · 康复计划');
+    await waitForText(medical, '草稿尚未提交审核');
+    await waitForText(medical, '放松与呼吸练习');
+    check('调整草案保存为草稿 v3（基于原生效计划与快照/分析血缘），未生效', (await medical.getByText('草稿尚未提交审核').count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '16d-adjustment-draft.png'), fullPage: true });
+
+    await medical.getByRole('button', { name: '提交审核' }).click();
+    await waitForText(medical, '审核计划');
+    await medical.getByLabel(/我确认：本计划由当前账号提交/).check();
+    await medical.getByLabel(/审核意见/).fill('阶段分析证据已核对：同意调整提醒与训练节奏，并新增放松练习。');
+    await medical.getByRole('button', { name: '通过并生效' }).click();
+    await waitForText(medical, '计划已审核通过并生效');
+    await waitForText(medical, '当前生效计划');
+    await waitForText(medical, '与上一版本（v1）的差异');
+    await waitForText(medical, '放松与呼吸练习');
+    check('调整草案经显式确认审核通过后生效，v1 归档并展示与前版差异', (await medical.getByText('当前生效计划').count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '16e-adjustment-plan-active.png'), fullPage: true });
+
+    await gotoAndSettle(patient, '/app/plan');
+    await waitForText(patient, '我的康复计划');
+    await waitForText(patient, '（调整草案）');
+    await waitForText(patient, '放松与呼吸练习');
+    await waitForText(patient, '历史计划版本');
+    check('患者端看到审核生效的调整后计划（v3）并保留历史版本', (await patient.getByText('历史计划版本').count()) > 0);
+    await patient.screenshot({ path: path.join(ARTIFACT_DIR, '16f-patient-adjusted-plan.png'), fullPage: true });
+
     // 15. 管理员按正常状态查询、停用患者 → 患者会话失效且不能登录
     await gotoAndSettle(admin, '/admin/accounts');
     await admin.getByLabel('账号状态').selectOption('active');

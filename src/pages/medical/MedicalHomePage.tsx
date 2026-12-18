@@ -213,6 +213,15 @@ export function MedicalHomePage() {
               </div>
             </div>
             <div className="flex items-start gap-2.5 rounded-xl bg-[var(--bg-subtle)] px-3.5 py-3">
+              <FileText size={17} className="text-[var(--color-primary)] mt-0.5 shrink-0" />
+              <div>
+                <div className="text-sm font-semibold text-[var(--text-primary)]">阶段快照、证据校验与 AI 阶段分析</div>
+                <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  确定性聚合不可变快照与充分性检查；仅基于快照事实调用 LLM 做阶段分析（continue / need_more_info / adjust_draft），失败降级人工复核；建议调整时生成调整草案，须医护编辑、提交并显式审核生效，前后版本血缘与差异可追溯。
+                </p>
+              </div>
+            </div>
+            <div className="flex items-start gap-2.5 rounded-xl bg-[var(--bg-subtle)] px-3.5 py-3">
               <ShieldCheckIcon />
               <div>
                 <div className="text-sm font-semibold text-[var(--text-primary)]">账号权限与操作留痕</div>
@@ -281,10 +290,12 @@ export function MedicalHomePage() {
           </Card>
 
           <Card variant="subtle" padding="lg">
-            <h2 className="text-sm font-bold text-[var(--text-primary)]">后续切片将开放</h2>
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">P1 将开放</h2>
             <ul className="mt-3 space-y-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-              <li>· 阶段快照、证据校验、LLM 阶段分析与计划调整审核</li>
-              <li>· 工作台统计、阶段报告与关怀建议（P1）</li>
+              <li>· 工作台统计、阶段报告与关怀建议（需人工确认后发送）</li>
+              <li>· 预约、上门服务与真实随访记录</li>
+              <li>· 真实 WebRTC 视频与 CV 1–2 个动作受控试点</li>
+              <li>· 数据导出/更正/注销与备份、安全、评测加固</li>
             </ul>
             <p className="mt-3 text-[11px] leading-relaxed text-[var(--text-muted)]">
               这些模块将依赖同一套权限、审计与患者档案；不会改变当前已确认的账号与共享患者池口径。
