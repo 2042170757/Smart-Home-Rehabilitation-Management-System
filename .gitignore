@@ -14,3 +14,7 @@ venv/
 
 # Local editor / agent worktrees
 .claude/worktrees/
+
+# Local planning / analysis artifacts (not deliverables)
+.work/
+.dsh-acl-recovery/
