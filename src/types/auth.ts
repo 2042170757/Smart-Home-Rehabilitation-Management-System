@@ -166,7 +166,14 @@ export interface PatientHomeResponse {
   account: Account;
   patient: Patient;
   preference: Preference | null;
-  summary: { today_tasks: number; unread_messages: number; assessments?: number; reference_plans?: number };
+  summary: {
+    today_tasks: number;
+    unread_messages: number;
+    assessments?: number;
+    reference_plans?: number;
+    active_plan_id?: number | null;
+    active_plan_version_no?: number | null;
+  };
   notice: string;
 }
 

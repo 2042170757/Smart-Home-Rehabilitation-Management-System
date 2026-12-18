@@ -345,17 +345,25 @@ def patient_home(conn: sqlite3.Connection, account: sqlite3.Row) -> dict:
         "SELECT COUNT(*) AS n FROM reference_plans r WHERE r.patient_id = ? AND NOT EXISTS (SELECT 1 FROM reference_plans b WHERE b.supersedes_id = r.id)",
         (int(patient["id"]),),
     ).fetchone()["n"]
+    today_local = timeutil.utcnow().astimezone(timeutil.SHANGHAI).date().isoformat()
+    today_tasks = conn.execute(
+        "SELECT COUNT(*) AS n FROM task_instances WHERE patient_id = ? AND scheduled_date = ? AND status = 'pending'",
+        (int(patient["id"]), today_local),
+    ).fetchone()["n"]
+    active_plan = conn.execute("SELECT id, version_no FROM plan_versions WHERE patient_id = ? AND status = 'active'", (int(patient["id"]),)).fetchone()
     return {
         "account": account_public(account),
         "patient": patient_public(patient),
         "preference": preference_public(pref),
         "summary": {
-            "today_tasks": 0,
+            "today_tasks": int(today_tasks),
             "unread_messages": 0,
             "assessments": int(assessment_count),
             "reference_plans": int(reference_count),
+            "active_plan_id": int(active_plan["id"]) if active_plan is not None else None,
+            "active_plan_version_no": int(active_plan["version_no"]) if active_plan is not None else None,
         },
-        "notice": "当前已开放：账号与档案、评估与参考方案（只读）；康复计划、任务反馈与消息将在后续切片接入。",
+        "notice": "当前已开放：账号与档案、评估与参考方案、康复计划与今日任务；任务反馈、更正与消息将在后续切片接入。",
     }
 
 

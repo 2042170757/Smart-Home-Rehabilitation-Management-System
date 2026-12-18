@@ -378,7 +378,7 @@ async function main() {
     await waitForText(medical, '参考方案已保存');
     await waitForText(medical, '资料完整');
     await waitForText(medical, '有效参考方案 1 份');
-    check('新增参考方案后资料完整性通过（资料完整）', (await medical.getByText(/AI 与人工草案将在后续切片接入/).count()) > 0);
+    check('新增参考方案后资料完整性通过（资料完整）', (await medical.getByText(/可在「康复计划」中人工或 AI 起草/).count()) > 0);
     await medical.screenshot({ path: path.join(ARTIFACT_DIR, '11c-medical-readiness-ready.png'), fullPage: true });
 
     await medical.getByRole('button', { name: /更正评估/ }).click();
@@ -402,7 +402,105 @@ async function main() {
     check('患者端只读展示当前有效评估（更正后的版本）与参考方案', (await patient.getByText('历史版本').count()) === 0);
     await patient.screenshot({ path: path.join(ARTIFACT_DIR, '11e-patient-clinical.png'), fullPage: true });
 
-    // 12. 管理员按正常状态查询、停用患者 → 患者会话失效且不能登录
+    // 11f. 患者重新允许 AI 辅助（偏好 v3），为计划草案做准备
+    await gotoAndSettle(patient, '/app/profile');
+    await waitForText(patient, '我的档案');
+    const aiConsentBox = patient.getByLabel(/允许 AI 辅助计划草案与阶段分析/);
+    if (!(await aiConsentBox.isChecked())) await aiConsentBox.check();
+    await patient.getByRole('button', { name: '保存提醒偏好' }).click();
+    await waitForText(patient, '当前版本 v3');
+    check('患者重新允许 AI 辅助，提醒偏好生成 v3（旧版本保留）', (await patient.getByText('当前 v3').count()) > 0);
+    await patient.screenshot({ path: path.join(ARTIFACT_DIR, '11f-patient-ai-consent-v3.png'), fullPage: true });
+
+    // 12. 计划：AI 生成草案 → 人工编辑 → 提交冻结 → 同账号显式确认审核 → 生效与任务实例
+    await medical.getByRole('link', { name: '进入康复计划管理' }).click();
+    await medical.waitForURL('**/workbench/patients/*/plans', { timeout: 10000 });
+    await waitForText(medical, '康复计划');
+    await waitForText(medical, '尚未创建计划草案');
+    check('康复计划页初始为空，显示 AI/人工草案前置条件', (await medical.getByText('计划草案前置条件').count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '12a-plans-empty.png'), fullPage: true });
+    await medical.getByRole('button', { name: 'AI 生成草案' }).click();
+    await medical.waitForURL('**/workbench/plans/**', { timeout: 20000 });
+    await waitForText(medical, 'AI 草案');
+    await waitForText(medical, '草稿尚未提交审核');
+    await waitForText(medical, '关节活动与肌力训练');
+    check('AI 生成首版草案并保存为草稿（来源 AI，未生效）', (await medical.getByText(/AI 生成的首版草案/).count()) > 0 && (await medical.getByText('AI 调用').count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '12b-ai-draft.png'), fullPage: true });
+
+    await medical.getByRole('button', { name: '编辑草稿' }).click();
+    await medical.getByLabel(/总体康复目标/).fill('端到端人工修订目标：提高日常活动能力并降低跌倒风险。');
+    await medical.getByLabel(/任务 1 名称/).fill('关节活动与肌力训练（人工修订）');
+    await medical.getByRole('button', { name: '保存草稿' }).click();
+    await waitForText(medical, '草稿已保存');
+    await waitForText(medical, '端到端人工修订目标：提高日常活动能力并降低跌倒风险。');
+    check('AI 草案可人工编辑并保存草稿（修改目标与任务名称）', (await medical.getByText(/人工修订/).count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '12c-ai-draft-edited.png'), fullPage: true });
+
+    await medical.getByRole('button', { name: '提交审核' }).click();
+    await waitForText(medical, '已提交审核');
+    await waitForText(medical, '审核计划');
+    check('提交后进入待审核并冻结内容', (await medical.getByText('内容已冻结').count()) > 0);
+    await medical.getByLabel(/我确认：本计划由当前账号提交/).check();
+    await medical.getByLabel(/审核意见/).fill('端到端本人复核通过：已核对训练强度与注意事项。');
+    await medical.getByRole('button', { name: '通过并生效' }).click();
+    await waitForText(medical, '计划已审核通过并生效');
+    await waitForText(medical, '当前生效计划');
+    await waitForText(medical, /已生成任务实例 \d+ 条/);
+    check('同账号显式确认后审核通过、计划生效并生成任务实例', (await medical.getByText('当前生效计划').count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '12d-plan-active.png'), fullPage: true });
+
+    // 13. 人工新建第二版 → 提交 → 同账号显式确认后驳回（带原因）→ 上一版仍生效 + 差异保留
+    await medical.getByRole('link', { name: '返回康复计划列表' }).first().click();
+    await medical.waitForURL('**/workbench/patients/*/plans', { timeout: 10000 });
+    await waitForText(medical, '当前生效计划');
+    await medical.getByRole('link', { name: '人工新建草案' }).click();
+    await medical.waitForURL('**/workbench/patients/*/plans/new', { timeout: 10000 });
+    await waitForText(medical, '新建人工计划草案');
+    await medical.getByLabel(/总体康复目标/).fill('端到端第二版人工草案：加强下肢肌力与平衡');
+    await medical.getByLabel(/通用注意事项/).fill('训练需家属陪同；出现头晕、胸闷或明显疼痛时立即停止并联系医护。');
+    await medical.getByLabel(/任务 1 名称/).fill('端到端人工任务：坐站训练');
+    await medical.getByLabel(/任务 1 动作说明/).fill('在安全环境与家属陪同下完成 5 次坐站转移，每次缓慢进行。');
+    await medical.getByLabel(/任务 1 完成标准/).fill('安全完成 5 次坐站转移，无明显不适。');
+    await medical.getByLabel(/任务 1 注意事项/).fill('如感头晕或明显不适立即停止并联系医护。');
+    await medical.getByRole('button', { name: '保存草稿' }).click();
+    await waitForText(medical, '人工草案已保存为草稿');
+    await waitForText(medical, '草稿尚未提交审核');
+    check('人工新建草案成功并自动分配任务编号 T01', (await medical.getByText('T01').count()) > 0);
+    await medical.getByRole('button', { name: '提交审核' }).click();
+    await waitForText(medical, '审核计划');
+    await medical.getByLabel(/我确认：本计划由当前账号提交/).check();
+    await medical.getByRole('button', { name: '驳回计划' }).click();
+    await waitForText(medical, '驳回计划必须填写原因');
+    await medical.getByLabel(/审核意见/).fill('端到端驳回验证：训练强度需要调整，请补充依据后重新提交。');
+    await medical.getByRole('button', { name: '驳回计划' }).click();
+    await waitForText(medical, '计划已驳回');
+    await waitForText(medical, '本版已被驳回');
+    await waitForText(medical, '与上一版本（v1）的差异');
+    await waitForText(medical, '端到端人工任务：坐站训练');
+    check('驳回必须填写原因；驳回后不生效、上一版仍生效，并保留与上一版差异', (await medical.getByText(/训练强度需要调整/).count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '12e-manual-v2-rejected-diff.png'), fullPage: true });
+    await medical.getByRole('link', { name: '返回康复计划列表' }).first().click();
+    await medical.waitForURL('**/workbench/patients/*/plans', { timeout: 10000 });
+    await waitForText(medical, '当前生效计划');
+    check('驳回第二版后康复计划列表仍显示 v1 当前生效', (await medical.getByText('已驳回').count()) > 0 && (await medical.getByText('v1', { exact: true }).count()) > 0);
+
+    // 14. 患者端当前计划、今日任务与首页待执行数
+    await gotoAndSettle(patient, '/app/plan');
+    await waitForText(patient, '我的康复计划');
+    await waitForText(patient, '当前生效计划');
+    await waitForText(patient, '端到端人工修订目标：提高日常活动能力并降低跌倒风险。');
+    await waitForText(patient, '今日任务');
+    await waitForText(patient, '关节活动与肌力训练（人工修订）');
+    await waitForText(patient, '坐站转移与短距离步行');
+    check('患者端展示当前生效计划、全部任务与今日任务；被驳回版本不可见', (await patient.getByText('端到端第二版人工草案').count()) === 0 && (await patient.getByText('历史计划版本').count()) === 0);
+    await patient.screenshot({ path: path.join(ARTIFACT_DIR, '12f-patient-plan.png'), fullPage: true });
+    await gotoAndSettle(patient, '/app/home');
+    await waitForText(patient, '项待执行');
+    await waitForText(patient, '当前生效计划 v1');
+    check('患者首页今日任务与当前计划状态同步', (await patient.getByText(/项待执行/).count()) > 0);
+    await patient.screenshot({ path: path.join(ARTIFACT_DIR, '12g-patient-home-plan.png'), fullPage: true });
+
+    // 15. 管理员按正常状态查询、停用患者 → 患者会话失效且不能登录
     await gotoAndSettle(admin, '/admin/accounts');
     await admin.getByLabel('账号状态').selectOption('active');
     await waitForText(admin, 'e2e_patient');

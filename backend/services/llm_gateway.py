@@ -256,3 +256,25 @@ def list_invocations(conn: sqlite3.Connection, *, patient_id: int | None = None,
                     pass
         items.append(item)
     return items
+
+
+def mark_invocation_invalid(conn: sqlite3.Connection, invocation_id: int, message: str) -> None:
+    """Python 二次校验（证据归属/日期/任务结构）失败时，把已返回的调用改记为 invalid_output。"""
+    with transaction(conn, immediate=True):
+        conn.execute(
+            """
+            UPDATE llm_invocations
+            SET status = 'invalid_output', error_code = 'LLM_INVALID_OUTPUT', error_message = ?, finished_at = ?
+            WHERE id = ? AND status = 'success'
+            """,
+            ((message or "Python 二次校验失败")[:500], timeutil.now_iso(), invocation_id),
+        )
+
+
+def link_invocation_related(conn: sqlite3.Connection, invocation_id: int, related_type: str, related_id: str | int) -> None:
+    """把已完成的调用关联到实际生成的业务对象（如 plan_version）。"""
+    with transaction(conn, immediate=True):
+        conn.execute(
+            "UPDATE llm_invocations SET related_type = ?, related_id = ? WHERE id = ?",
+            (related_type, str(related_id), invocation_id),
+        )

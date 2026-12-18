@@ -84,3 +84,39 @@ class ReferencePlanCreateRequest(StrictModel):
 
 class ReferencePlanCorrectRequest(ReferencePlanCreateRequest):
     correction_reason: str
+
+
+class PlanTaskInput(StrictModel):
+    task_code: str | None = None
+    name: str
+    instructions: str
+    frequency_per_day: int
+    schedule_times: list[str]
+    duration_minutes: int
+    precautions: str
+    completion_criteria: str
+    rationale: str = ""
+    evidence_refs: list[str] = []
+    needs_professional_supplement: bool = False
+
+
+class PlanContentRequest(StrictModel):
+    overall_goal: str
+    start_date: str
+    end_date: str
+    review_date: str
+    precautions: str
+    change_summary: str = ""
+    tasks: list[PlanTaskInput]
+    open_questions: list[str] = []
+
+
+class PlanReviewRequest(StrictModel):
+    comment: str = ""
+    confirm_self_review: bool = False
+
+
+class PlanAiDraftRequest(StrictModel):
+    start_date: str | None = None
+    end_date: str | None = None
+    review_date: str | None = None

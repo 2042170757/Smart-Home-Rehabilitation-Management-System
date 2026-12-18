@@ -10,9 +10,12 @@ import { PendingPage } from './pages/auth/PendingPage';
 import { PatientHomePage } from './pages/patient/PatientHomePage';
 import { PatientProfilePage } from './pages/patient/PatientProfilePage';
 import { PatientClinicalPage } from './pages/patient/PatientClinicalPage';
+import { PatientPlanPage } from './pages/patient/PatientPlanPage';
 import { MedicalHomePage } from './pages/medical/MedicalHomePage';
 import { MedicalPatientsPage } from './pages/medical/MedicalPatientsPage';
 import { MedicalPatientDetailPage } from './pages/medical/MedicalPatientDetailPage';
+import { MedicalPatientPlansPage } from './pages/medical/MedicalPatientPlansPage';
+import { MedicalPlanPage } from './pages/medical/MedicalPlanPage';
 import { AdminAccountsPage } from './pages/admin/AdminAccountsPage';
 import { BrandMark } from './components/BrandMark';
 
@@ -57,6 +60,12 @@ function RootRedirect() {
   return <Navigate to={roleHome(account, patient)} replace />;
 }
 
+function MedicalPlanRoute() {
+  const location = useLocation();
+  // 新建页与详情页共用同一组件；按路由 key 强制重建，避免沿用“新建”状态的 editing/notice。
+  return <MedicalPlanPage key={location.pathname} />;
+}
+
 function AppRoutes() {
   const bootstrap = useAuthStore((s) => s.bootstrap);
   useEffect(() => {
@@ -77,9 +86,13 @@ function AppRoutes() {
       <Route path="/app/home" element={<RoleGate role="patient"><PatientHomePage /></RoleGate>} />
       <Route path="/app/profile" element={<RoleGate role="patient"><PatientProfilePage /></RoleGate>} />
       <Route path="/app/clinical" element={<RoleGate role="patient"><PatientClinicalPage /></RoleGate>} />
+      <Route path="/app/plan" element={<RoleGate role="patient"><PatientPlanPage /></RoleGate>} />
       <Route path="/workbench" element={<RoleGate role="medical"><MedicalHomePage /></RoleGate>} />
       <Route path="/workbench/patients" element={<RoleGate role="medical"><MedicalPatientsPage /></RoleGate>} />
       <Route path="/workbench/patients/:patientId" element={<RoleGate role="medical"><MedicalPatientDetailPage /></RoleGate>} />
+      <Route path="/workbench/patients/:patientId/plans" element={<RoleGate role="medical"><MedicalPatientPlansPage /></RoleGate>} />
+      <Route path="/workbench/patients/:patientId/plans/new" element={<RoleGate role="medical"><MedicalPlanRoute /></RoleGate>} />
+      <Route path="/workbench/plans/:planId" element={<RoleGate role="medical"><MedicalPlanRoute /></RoleGate>} />
       <Route path="/admin" element={<RoleGate role="admin"><Navigate to="/admin/accounts" replace /></RoleGate>} />
       <Route path="/admin/accounts" element={<RoleGate role="admin"><AdminAccountsPage /></RoleGate>} />
       <Route path="*" element={<Navigate to="/" replace />} />

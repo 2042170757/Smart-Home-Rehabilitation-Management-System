@@ -1,5 +1,12 @@
 import { apiRequest } from './http';
 import type {
+  PatientPlanResponse,
+  PlanContentPayload,
+  PlanDetail,
+  PlanListResponse,
+  PlanReviewPayload,
+} from '../types/plans';
+import type {
   Account,
   AdminAccount,
   AdminOverview,
@@ -47,6 +54,7 @@ export const patientApi = {
       body: payload,
     }),
   clinical: () => apiRequest<PatientClinicalResponse>('/patient/clinical'),
+  plan: () => apiRequest<PatientPlanResponse>('/patient/plan'),
 };
 
 export const adminApi = {
@@ -102,6 +110,35 @@ export const medicalApi = {
     }),
   correctReferencePlan: (referenceId: number, payload: ReferencePlanPayload & { correction_reason: string }) =>
     apiRequest<{ message: string; reference_plan: ReferencePlan }>(`/medical/reference-plans/${referenceId}/correct`, {
+      method: 'POST',
+      body: payload,
+    }),
+  plans: (patientId: number) => apiRequest<PlanListResponse>(`/medical/patients/${patientId}/plans`),
+  plan: (planId: number) => apiRequest<{ plan: PlanDetail }>(`/medical/plans/${planId}`),
+  createPlan: (patientId: number, payload: PlanContentPayload) =>
+    apiRequest<{ message: string; plan: PlanDetail }>(`/medical/patients/${patientId}/plans`, {
+      method: 'POST',
+      body: payload,
+    }),
+  aiDraft: (patientId: number, dates: { start_date?: string; end_date?: string; review_date?: string } = {}) =>
+    apiRequest<{ message: string; plan: PlanDetail }>(`/medical/patients/${patientId}/plans/ai-draft`, {
+      method: 'POST',
+      body: dates,
+    }),
+  updatePlan: (planId: number, payload: PlanContentPayload) =>
+    apiRequest<{ message: string; plan: PlanDetail }>(`/medical/plans/${planId}`, {
+      method: 'PUT',
+      body: payload,
+    }),
+  submitPlan: (planId: number) =>
+    apiRequest<{ message: string; plan: PlanDetail }>(`/medical/plans/${planId}/submit`, { method: 'POST' }),
+  approvePlan: (planId: number, payload: PlanReviewPayload) =>
+    apiRequest<{ message: string; plan: PlanDetail }>(`/medical/plans/${planId}/approve`, {
+      method: 'POST',
+      body: payload,
+    }),
+  rejectPlan: (planId: number, payload: PlanReviewPayload) =>
+    apiRequest<{ message: string; plan: PlanDetail }>(`/medical/plans/${planId}/reject`, {
       method: 'POST',
       body: payload,
     }),

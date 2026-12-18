@@ -1,6 +1,6 @@
 # 家康后端（FastAPI + SQLite）
 
-P0 切片 1–3：账号注册审核、三类角色与对象级权限、患者档案、提醒偏好版本化、审计；临床评估、参考方案（只追加/更正）与资料完整性检查；内部结构化 LLM 网关调用与 `llm_invocations` 审计。计划审核、反馈、规则跟进、阶段画像等将在后续切片接入。
+P0 切片 1–4：账号注册审核、三类角色与对象级权限、患者档案、提醒偏好版本化、审计；临床评估、参考方案（只追加/更正）与资料完整性检查；内部结构化 LLM 网关调用与 `llm_invocations` 审计；人工/AI 计划草案、提交冻结、审核生效、唯一 active、任务实例与版本差异。反馈、规则跟进、阶段画像等将在后续切片接入。
 
 ## 启动
 
@@ -72,6 +72,14 @@ npm run dev:all            # 后端 :8000 + Node LLM 网关 :8002 + Vite :5175
 | `POST /api/medical/patients/{id}/reference-plans` / `POST /api/medical/reference-plans/{id}/correct` | 新增/更正参考方案；旧版保留 |
 | `GET /api/patient/clinical` | 患者只读本人当前有效评估与参考方案（不返回历史版本） |
 | `GET /api/health/llm` | 内部 LLM 网关健康摘要（reachable/mode/llm/model/prompt_versions；不含令牌）；不可达时 200 + `reachable:false` |
+| `GET /api/medical/patients/{id}/plans` | 计划版本列表 + 资料完整性 + 当前生效/最新版本 ID |
+| `POST /api/medical/patients/{id}/plans` | 人工新建首版/下一版草稿（草稿可缺证据，依据可留空） |
+| `POST /api/medical/patients/{id}/plans/ai-draft` | 资料完整且患者允许 AI 时生成 AI 草案（调用 plan-draft，失败留审计、不生成计划） |
+| `GET /api/medical/plans/{plan_id}` | 计划详情：任务、冻结信息、与上一版本差异、实例计数、操作边界（can_edit/can_review/is_self_review） |
+| `PUT /api/medical/plans/{plan_id}` | 仅草稿可编辑（整版替换任务）；提交后 409 |
+| `POST /api/medical/plans/{plan_id}/submit` | 提交并冻结：写 content_hash/frozen_json；进入 pending_review |
+| `POST /api/medical/plans/{plan_id}/approve` / `reject` | 审核；同账号须 `confirm_self_review:true`；驳回必须 comment；通过时旧 active → superseded、生成任务实例 |
+| `GET /api/patient/plan` | 患者当前生效计划、今日任务实例、历史被取代版本 |
 
 > 注册/登录/当前用户等返回结构见 `src/types/auth.ts` 与 `backend/schemas.py`；未列出的旧 `/api/integration/*`、家庭码与量表/打卡/处方接口已全部移除。
 
@@ -83,14 +91,26 @@ npm run dev:all            # 后端 :8000 + Node LLM 网关 :8002 + Vite :5175
 - 错误映射：`LLM_TIMEOUT` → 504；`LLM_NOT_CONFIGURED`/`LLM_UNAVAILABLE`/`LLM_GATEWAY_UNAUTHORIZED` → 503；`LLM_INVALID_OUTPUT` → 422；其他上游失败 → 502 `LLM_UPSTREAM_ERROR`；错误消息明确告知“未生成任何计划”，前端/流程可转人工编写。
 - 输入输出契约、提示版本与校验在 `server/llm/`（见 [server/README.md](../server/README.md)）；`LLM_MOCK=1` 仅用于测试/离线演示。
 
+## 计划版本、冻结与审核（切片 4）
+
+- 表：`plan_versions`（版本/状态/来源/内容/提交/审核/哈希/冻结快照/AI 调用/版本血缘）、`plan_tasks`、`task_instances`（迁移 v6）。
+- 状态：`draft → pending_review → active | rejected`；新版本生效时旧 active → `superseded`，且旧版本仍为 pending 的实例改为 `cancelled`；部分唯一索引保证每患者最多一个 active。
+- 冻结：提交时计算规范化内容哈希并保存 `frozen_json`；触发器禁止 pending/active/rejected/superseded 版本内容更新、禁止非草稿任务增改删、禁止删除计划版本；审核时再次校验哈希与当前任务一致。草稿可整版编辑。
+- 审核：只有医护可审核，共享患者池，不因非提交人而拒绝；同账号（`submitted_by_account_id == 当前账号`）必须显式 `confirm_self_review=true`（通过/驳回都要求），并写审计；驳回必须 comment；审核意见上限 500。
+- 任务实例：审核通过时按 `[max(start_date, 今天上海日期), end_date]` 的每日、每个 `schedule_times` 生成；`scheduled_at` 为 Asia/Shanghai 对应的 UTC ISO；同一 `(plan_task_id, scheduled_date, scheduled_time)` 唯一。计划周期上限 56 天；结束日期早于今天拒绝提交/生效。
+- 差异：详情返回与上一个版本（version_no 较小者）的 `diff_from_previous`（计划信息字段 + 任务 added/removed/changed）；不依赖模型。
+- AI 草案：要求资料完整性 ready 且 `allow_ai`；先调 plan-draft（当前评估 + 有效参考方案 + 偏好 + 日期约束），Node 校验通过后 Python 再校验；若 Python 二次校验失败，把调用改记 `invalid_output` 并返回 `LLM_INVALID_OUTPUT`，不创建计划；成功后创建草稿并关联 `llm_invocations.related_type='plan_version'`。
+- 审计动作：`plan.draft_created`、`plan.ai_draft_generated`、`plan.draft_updated`、`plan.submitted`、`plan.approved`、`plan.rejected`；审核记录包含 `self_review_confirmed` 与 `instance_count`。
+- 边界：AI 草案不自动提交/不自动生效；所有计划（AI 或人工）必须经审核；未审核不生成任务实例；管理员不访问计划接口；患者只读当前生效计划与今日任务（无历史草案/驳回内容）。
+
 ## 测试
 
 ```bash
-python -m pytest backend/tests -q       # 15+ 项：注册审核/登录会话/限流/三类角色与对象级越权/档案/偏好版本/审计/旧库备份
+python -m pytest backend/tests -q       # 36 项：账号审核/会话限流/对象级越权/档案与偏好/临床/计划冻结审核/LLM 调用审计/旧库备份
 node scripts/e2e.mjs                     # 隔离后端+Vite+浏览器真实点击（详见根 README）
 ```
 
-- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`；当前切片 1–3 共 28 项 pytest。
+- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`；当前切片 1–4 共 36 项 pytest。
 - 并发/去重/快照不可变/证据校验等约束随对应切片补充；已有权限与审计约束为后续基础。
 
 ## 目录
@@ -104,7 +124,9 @@ backend/
   services/patients.py    # 患者档案、提醒偏好、医护患者列表
   services/clinical.py    # 评估/参考方案（只追加/更正）、资料完整性、患者只读
   services/llm_gateway.py # 内部 LLM 网关调用、llm_invocations 审计、错误映射、健康检查
+  services/plans.py      # 计划草案/编辑/冻结/审核/任务实例/差异/患者当前计划
   routers/auth.py|admin.py|patient.py|medical.py
+  routers/plans.py       # /api/medical/plans/* 与 /api/patient/plan
   seed.py                 # 合成演示种子 / --reset / --force
   tests/                  # pytest
 ```

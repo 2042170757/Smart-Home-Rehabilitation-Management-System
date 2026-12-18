@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { AlertCircle, ArrowRight, BellRing, CheckCircle2, ClipboardList, FileHeart, HeartPulse, RefreshCw, ShieldCheck } from 'lucide-react';
+import { AlertCircle, ArrowRight, BellRing, CalendarCheck, CheckCircle2, ClipboardList, HeartPulse, RefreshCw, ShieldCheck } from 'lucide-react';
 import { AppShell } from '../../components/layout/AppShell';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/ui/Card';
@@ -86,6 +86,8 @@ export function PatientHomePage() {
 
   const { account, patient, preference } = data;
   const clinicalDone = (data.summary.assessments ?? 0) > 0 && (data.summary.reference_plans ?? 0) > 0;
+  const planDone = data.summary.active_plan_id != null;
+  const todayTasks = data.summary.today_tasks ?? 0;
   const steps = [
     { key: 'account', title: '账号审核通过', desc: '管理员已通过患者/家属账号注册审核', state: 'done' as const },
     { key: 'profile', title: '完善患者档案', desc: '补全档案并设置提醒偏好，档案状态为“完整”', state: 'done' as const },
@@ -95,23 +97,28 @@ export function PatientHomePage() {
       desc: clinicalDone ? '已录入，可在「评估与方案」查看当前有效内容（只读）' : '等待医护录入评估与参考方案；录入后可在「评估与方案」查看',
       state: clinicalDone ? ('done' as const) : ('next' as const),
     },
-    { key: 'plan', title: '计划草案审核生效', desc: '人工或 AI 草案经医护审核通过后，才会生成任务', state: clinicalDone ? ('next' as const) : ('todo' as const) },
-    { key: 'feedback', title: '执行任务与反馈', desc: '在手机上完成三态反馈、查看消息与跟进', state: 'todo' as const },
+    {
+      key: 'plan',
+      title: '计划草案审核生效',
+      desc: planDone ? `当前生效计划 v${data.summary.active_plan_version_no ?? '—'}，可在「康复计划」查看全部任务与今日安排` : '人工或 AI 草案经医护审核通过后，才会生成任务',
+      state: planDone ? ('done' as const) : clinicalDone ? ('next' as const) : ('todo' as const),
+    },
+    { key: 'feedback', title: '执行任务与反馈', desc: planDone ? '当前可查看今日任务；三态反馈、更正与不适上报将在后续切片开放' : '在手机上完成三态反馈、查看消息与跟进', state: planDone ? ('next' as const) : ('todo' as const) },
   ];
 
   return (
     <AppShell>
       <PageHeader
         title={`你好，${account.display_name}`}
-        subtitle="欢迎使用家康。当前已开放账号、档案与评估/方案（只读）；下面是你接下来会经历的康复管理流程。"
+        subtitle="欢迎使用家康。当前已开放账号、档案、评估/方案与康复计划（含今日任务）；下面是你接下来会经历的康复管理流程。"
         actions={
           <>
             <Link
-              to="/app/clinical"
+              to="/app/plan"
               className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--color-primary-light)] text-[var(--color-primary)] text-sm font-semibold hover:bg-[var(--ink-green-100)]"
             >
-              <FileHeart size={16} />
-              评估与方案
+              <CalendarCheck size={16} />
+              康复计划
             </Link>
             <Link
               to="/app/profile"
@@ -168,10 +175,19 @@ export function PatientHomePage() {
             <span className="text-xs text-[var(--text-muted)]">今日任务</span>
             <ClipboardList size={17} className="text-[var(--text-muted)]" />
           </div>
-          <div className="mt-1.5 text-2xl font-extrabold text-[var(--text-tertiary)]">待开放</div>
-          <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
-            计划审核生效后，这里会出现今日任务与反馈入口。
-          </p>
+          {planDone ? (
+            <>
+              <div className="mt-1.5 text-2xl font-extrabold text-[var(--text-primary)]">{todayTasks} <span className="text-sm font-semibold text-[var(--text-secondary)]">项待执行</span></div>
+              <Link to="/app/plan" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-primary)] hover:underline">
+                查看今日任务 <ArrowRight size={13} />
+              </Link>
+            </>
+          ) : (
+            <>
+              <div className="mt-1.5 text-2xl font-extrabold text-[var(--text-tertiary)]">待开放</div>
+              <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">计划审核生效后，这里会出现今日任务与执行入口。</p>
+            </>
+          )}
         </Card>
         <Card variant="default" padding="md">
           <div className="flex items-center justify-between">
@@ -188,7 +204,7 @@ export function PatientHomePage() {
       <div className="grid lg:grid-cols-[1fr_0.72fr] gap-5 items-start">
         <Card variant="default" padding="lg">
           <h2 className="text-base font-bold text-[var(--text-primary)]">接下来会发生什么</h2>
-          <p className="mt-1 text-xs text-[var(--text-muted)]">当前已开放账号、档案与评估/方案；后续切片会让下面这条流程逐步可用。</p>
+          <p className="mt-1 text-xs text-[var(--text-muted)]">当前已开放账号、档案、评估/方案与康复计划；后续切片会让任务反馈与消息跟进逐步可用。</p>
           <ol className="mt-4 space-y-3">
             {steps.map((step, index) => (
               <li key={step.key} className="flex items-start gap-3">

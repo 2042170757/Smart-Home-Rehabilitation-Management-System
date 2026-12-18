@@ -222,8 +222,8 @@ export function MedicalPatientDetailPage() {
             </div>
             <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
               {readiness.ready
-                ? '资料已满足生成首版计划草案的前置条件；AI 与人工草案将在后续切片接入，本页不会提前生成计划或任务。'
-                : `尚缺：${readiness.missing.join('、')}。缺件时不能调用模型生成计划草案（后续切片）；可先由医护人工补齐评估/参考方案。`}
+                ? '资料已满足生成首版计划草案的前置条件；可在「康复计划」中人工或 AI 起草，提交并审核通过后才生成任务。'
+                : `尚缺：${readiness.missing.join('、')}。缺件时不能调用模型生成 AI 草案；可先补齐评估/参考方案，或改由医护人工起草。`}
             </p>
           </div>
           <div className="text-right text-[11px] text-[var(--text-muted)]">
@@ -398,16 +398,24 @@ export function MedicalPatientDetailPage() {
           </Card>
 
           <Card variant="subtle" padding="lg">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-white text-[var(--color-primary)] flex items-center justify-center shrink-0 border border-[var(--border-light)]">
-                <ClipboardList size={19} />
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white text-[var(--color-primary)] flex items-center justify-center shrink-0 border border-[var(--border-light)]">
+                  <ClipboardList size={19} />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-[var(--text-primary)]">康复计划、审核与任务实例</h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    人工/AI 首版草案、提交冻结、审核生效与任务实例已开放。进入康复计划管理可创建草案、审核（同账号需显式确认）并查看版本差异；未审核不生效。
+                  </p>
+                </div>
               </div>
-              <div>
-                <h2 className="text-sm font-bold text-[var(--text-primary)]">计划草案与审核（后续切片）</h2>
-                <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-                  当前只读/录入临床资料，不会生成计划或任务。资料完整且患者允许 AI 后，下一阶段将提供人工/AI 首版计划草案、提交冻结、审核生效与任务实例。
-                </p>
-              </div>
+              <Link
+                to={`/workbench/patients/${patientId}/plans`}
+                className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-xl bg-[var(--color-primary)] text-white text-sm font-semibold hover:opacity-95 shrink-0"
+              >
+                进入康复计划管理
+              </Link>
             </div>
           </Card>
         </div>

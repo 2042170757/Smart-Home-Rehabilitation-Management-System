@@ -191,4 +191,121 @@ MIGRATIONS = [
         CREATE INDEX idx_llm_invocations_related ON llm_invocations(related_type, related_id);
         """,
     ),
+    (
+        6,
+        "plan_versions_tasks_and_instances",
+        """
+        CREATE TABLE plan_versions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id INTEGER NOT NULL REFERENCES patients(id),
+            version_no INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'pending_review', 'active', 'rejected', 'superseded')),
+            source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'ai')),
+            overall_goal TEXT NOT NULL,
+            start_date TEXT NOT NULL,
+            end_date TEXT NOT NULL,
+            review_date TEXT NOT NULL,
+            precautions TEXT NOT NULL,
+            change_summary TEXT NOT NULL DEFAULT '',
+            open_questions_json TEXT NOT NULL DEFAULT '[]',
+            created_by_account_id INTEGER NOT NULL REFERENCES accounts(id),
+            created_at TEXT NOT NULL,
+            updated_by_account_id INTEGER REFERENCES accounts(id),
+            updated_at TEXT,
+            submitted_by_account_id INTEGER REFERENCES accounts(id),
+            submitted_at TEXT,
+            reviewed_by_account_id INTEGER REFERENCES accounts(id),
+            reviewed_at TEXT,
+            review_comment TEXT,
+            effective_from TEXT,
+            content_hash TEXT,
+            frozen_json TEXT,
+            ai_invocation_id INTEGER REFERENCES llm_invocations(id),
+            based_on_version_id INTEGER REFERENCES plan_versions(id),
+            superseded_by_version_id INTEGER REFERENCES plan_versions(id),
+            UNIQUE (patient_id, version_no)
+        );
+        CREATE UNIQUE INDEX idx_plan_versions_one_active ON plan_versions(patient_id) WHERE status = 'active';
+        CREATE INDEX idx_plan_versions_patient ON plan_versions(patient_id, version_no DESC);
+
+        CREATE TABLE plan_tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            plan_version_id INTEGER NOT NULL REFERENCES plan_versions(id),
+            task_code TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            name TEXT NOT NULL,
+            instructions TEXT NOT NULL,
+            frequency_per_day INTEGER NOT NULL,
+            schedule_times_json TEXT NOT NULL,
+            duration_minutes INTEGER NOT NULL,
+            precautions TEXT NOT NULL,
+            completion_criteria TEXT NOT NULL,
+            rationale TEXT NOT NULL DEFAULT '',
+            evidence_refs_json TEXT NOT NULL DEFAULT '[]',
+            needs_professional_supplement INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (plan_version_id, task_code)
+        );
+        CREATE INDEX idx_plan_tasks_plan ON plan_tasks(plan_version_id, sort_order, id);
+
+        CREATE TABLE task_instances (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id INTEGER NOT NULL REFERENCES patients(id),
+            plan_version_id INTEGER NOT NULL REFERENCES plan_versions(id),
+            plan_task_id INTEGER NOT NULL REFERENCES plan_tasks(id),
+            task_code TEXT NOT NULL,
+            task_name TEXT NOT NULL,
+            scheduled_date TEXT NOT NULL,
+            scheduled_time TEXT NOT NULL,
+            scheduled_at TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TEXT NOT NULL,
+            UNIQUE (plan_task_id, scheduled_date, scheduled_time)
+        );
+        CREATE INDEX idx_task_instances_patient_date ON task_instances(patient_id, scheduled_date, scheduled_time);
+        CREATE INDEX idx_task_instances_plan ON task_instances(plan_version_id, status);
+
+        CREATE TRIGGER trg_plan_versions_frozen
+        BEFORE UPDATE ON plan_versions
+        WHEN OLD.status != 'draft' AND (
+            NEW.patient_id IS NOT OLD.patient_id OR NEW.version_no IS NOT OLD.version_no OR
+            NEW.source IS NOT OLD.source OR NEW.overall_goal IS NOT OLD.overall_goal OR
+            NEW.start_date IS NOT OLD.start_date OR NEW.end_date IS NOT OLD.end_date OR
+            NEW.review_date IS NOT OLD.review_date OR NEW.precautions IS NOT OLD.precautions OR
+            NEW.change_summary IS NOT OLD.change_summary OR NEW.open_questions_json IS NOT OLD.open_questions_json OR
+            NEW.content_hash IS NOT OLD.content_hash OR NEW.frozen_json IS NOT OLD.frozen_json OR
+            NEW.ai_invocation_id IS NOT OLD.ai_invocation_id OR NEW.based_on_version_id IS NOT OLD.based_on_version_id OR
+            NEW.created_by_account_id IS NOT OLD.created_by_account_id OR NEW.created_at IS NOT OLD.created_at
+        )
+        BEGIN
+            SELECT RAISE(ABORT, 'submitted plan versions are immutable');
+        END;
+
+        CREATE TRIGGER trg_plan_versions_no_delete
+        BEFORE DELETE ON plan_versions
+        BEGIN
+            SELECT RAISE(ABORT, 'plan versions cannot be deleted');
+        END;
+
+        CREATE TRIGGER trg_plan_tasks_insert_frozen
+        BEFORE INSERT ON plan_tasks
+        WHEN (SELECT status FROM plan_versions WHERE id = NEW.plan_version_id) != 'draft'
+        BEGIN
+            SELECT RAISE(ABORT, 'plan tasks are frozen after submit');
+        END;
+
+        CREATE TRIGGER trg_plan_tasks_update_frozen
+        BEFORE UPDATE ON plan_tasks
+        WHEN (SELECT status FROM plan_versions WHERE id = OLD.plan_version_id) != 'draft'
+        BEGIN
+            SELECT RAISE(ABORT, 'plan tasks are frozen after submit');
+        END;
+
+        CREATE TRIGGER trg_plan_tasks_delete_frozen
+        BEFORE DELETE ON plan_tasks
+        WHEN (SELECT status FROM plan_versions WHERE id = OLD.plan_version_id) != 'draft'
+        BEGIN
+            SELECT RAISE(ABORT, 'plan tasks are frozen after submit');
+        END;
+        """,
+    ),
 ]
