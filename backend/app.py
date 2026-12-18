@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import uuid
 
 from fastapi import FastAPI, Request
@@ -10,9 +11,11 @@ from fastapi import FastAPI, Request
 from . import config, db, timeutil
 from .db import get_db  # noqa: F401  (re-export for tests)
 from .errors import install_error_handlers
-from .routers import admin, auth, feedback, medical, patient, plans
+from .routers import admin, auth, feedback, followups, medical, patient, plans
 from .services.accounts import LoginRateLimiter, ensure_admin
 from .services import llm_gateway as llm_gateway_svc
+from .services import rules as rules_svc
+from .services import rules_config as rules_config_svc
 
 logger = logging.getLogger("jiakang")
 
@@ -23,6 +26,7 @@ def create_app() -> FastAPI:
     conn = db.connect()
     try:
         ensure_admin(conn)
+        rules_config_svc.ensure_default_config(conn)
         if config.auto_seed():
             from .seed import seed_demo
 
@@ -37,7 +41,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="家康 · 家庭康复智能管理系统",
-        description="基于 LLM 的家庭康复智能管理系统后端（P0：账号审核、角色权限、患者档案、临床资料、计划版本与审核、任务反馈与不适高优跟进、结构化 LLM 网关调用审计）",
+        description="基于 LLM 的家庭康复智能管理系统后端（P0：账号与权限、临床资料、计划审核、反馈与规则跟进、站内消息、配置版本与 LLM 网关审计）",
         version="1.1.0",
         docs_url="/api/docs",
         redoc_url=None,
@@ -62,6 +66,9 @@ def create_app() -> FastAPI:
     app.include_router(plans.patient_router)
     app.include_router(feedback.patient_router)
     app.include_router(feedback.medical_router)
+    app.include_router(followups.medical_router)
+    app.include_router(followups.patient_router)
+    app.include_router(followups.admin_router)
 
     @app.get("/api/health", tags=["system"])
     def health():
@@ -69,7 +76,7 @@ def create_app() -> FastAPI:
             "status": "ok",
             "service": "jiakang-backend",
             "version": "1.1.0",
-            "slice": "P0-5",
+            "slice": "P0-6",
             "time": timeutil.now_iso(),
         }
 
@@ -85,7 +92,26 @@ def create_app() -> FastAPI:
             "status": "running",
             "health": "/api/health",
             "docs": "/api/docs",
-            "note": "P0 切片 1–5：账号审核、患者档案、评估/参考方案、人工/AI 计划与审核、任务实例、三态反馈/更正/医护补录、不适高优跟进；规则跟进/消息/阶段分析等后续切片接入。",
+            "note": "P0 切片 1–6：账号、临床、计划审核、任务反馈与规则跟进（T-01～T-06）、同意范围内提醒调整、站内消息、管理员配置版本；阶段分析与调整草案在下一阶段接入。",
         }
+
+    # 轻量内置巡检线程：到期 + 宽限仍无反馈 → T-05 核实跟进；可用 PATROL_ENABLED=0 关闭，间隔由 PATROL_INTERVAL_SECONDS 控制。
+    if config.patrol_enabled():
+        stop_event = threading.Event()
+
+        def _patrol_loop() -> None:
+            while not stop_event.wait(config.patrol_interval_seconds()):
+                patrol_conn = db.connect()
+                try:
+                    result = rules_svc.run_patrol(patrol_conn)
+                    if result.get("created"):
+                        logger.info("patrol created followups: %s", result.get("created"))
+                except Exception:  # 巡检失败不影响 API；下一轮继续
+                    logger.exception("patrol failed")
+                finally:
+                    patrol_conn.close()
+
+        threading.Thread(target=_patrol_loop, name="jiakang-patrol", daemon=True).start()
+        app.state.patrol_stop = stop_event
 
     return app

@@ -21,6 +21,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setenv("ADMIN_INITIAL_PASSWORD", "Admin@123456")
     monkeypatch.setenv("SESSION_IDLE_MINUTES", "30")
     monkeypatch.setenv("SESSION_ABSOLUTE_HOURS", "12")
+    monkeypatch.setenv("PATROL_ENABLED", "0")
     from backend.app import create_app
 
     return create_app()

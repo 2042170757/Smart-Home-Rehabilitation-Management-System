@@ -12,12 +12,16 @@ import { PatientProfilePage } from './pages/patient/PatientProfilePage';
 import { PatientClinicalPage } from './pages/patient/PatientClinicalPage';
 import { PatientPlanPage } from './pages/patient/PatientPlanPage';
 import { PatientHistoryPage } from './pages/patient/PatientHistoryPage';
+import { PatientMessagesPage } from './pages/patient/PatientMessagesPage';
 import { MedicalHomePage } from './pages/medical/MedicalHomePage';
 import { MedicalPatientsPage } from './pages/medical/MedicalPatientsPage';
 import { MedicalPatientDetailPage } from './pages/medical/MedicalPatientDetailPage';
 import { MedicalPatientPlansPage } from './pages/medical/MedicalPatientPlansPage';
 import { MedicalPlanPage } from './pages/medical/MedicalPlanPage';
 import { MedicalPatientFeedbackPage } from './pages/medical/MedicalPatientFeedbackPage';
+import { MedicalFollowupsPage } from './pages/medical/MedicalFollowupsPage';
+import { MedicalFollowupDetailPage } from './pages/medical/MedicalFollowupDetailPage';
+import { AdminConfigPage } from './pages/admin/AdminConfigPage';
 import { AdminAccountsPage } from './pages/admin/AdminAccountsPage';
 import { BrandMark } from './components/BrandMark';
 
@@ -90,6 +94,7 @@ function AppRoutes() {
       <Route path="/app/clinical" element={<RoleGate role="patient"><PatientClinicalPage /></RoleGate>} />
       <Route path="/app/plan" element={<RoleGate role="patient"><PatientPlanPage /></RoleGate>} />
       <Route path="/app/history" element={<RoleGate role="patient"><PatientHistoryPage /></RoleGate>} />
+      <Route path="/app/messages" element={<RoleGate role="patient"><PatientMessagesPage /></RoleGate>} />
       <Route path="/workbench" element={<RoleGate role="medical"><MedicalHomePage /></RoleGate>} />
       <Route path="/workbench/patients" element={<RoleGate role="medical"><MedicalPatientsPage /></RoleGate>} />
       <Route path="/workbench/patients/:patientId" element={<RoleGate role="medical"><MedicalPatientDetailPage /></RoleGate>} />
@@ -97,8 +102,11 @@ function AppRoutes() {
       <Route path="/workbench/patients/:patientId/plans/new" element={<RoleGate role="medical"><MedicalPlanRoute /></RoleGate>} />
       <Route path="/workbench/plans/:planId" element={<RoleGate role="medical"><MedicalPlanRoute /></RoleGate>} />
       <Route path="/workbench/patients/:patientId/feedback" element={<RoleGate role="medical"><MedicalPatientFeedbackPage /></RoleGate>} />
+      <Route path="/workbench/followups" element={<RoleGate role="medical"><MedicalFollowupsPage /></RoleGate>} />
+      <Route path="/workbench/followups/:followupId" element={<RoleGate role="medical"><MedicalFollowupDetailPage /></RoleGate>} />
       <Route path="/admin" element={<RoleGate role="admin"><Navigate to="/admin/accounts" replace /></RoleGate>} />
       <Route path="/admin/accounts" element={<RoleGate role="admin"><AdminAccountsPage /></RoleGate>} />
+      <Route path="/admin/config" element={<RoleGate role="admin"><AdminConfigPage /></RoleGate>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

@@ -382,4 +382,126 @@ MIGRATIONS = [
         CREATE INDEX idx_followups_status_priority ON followups(status, priority, created_at DESC);
         """,
     ),
+    (
+        8,
+        "rules_config_messages_and_followup_workflow",
+        """
+        ALTER TABLE task_instances ADD COLUMN reminder_at TEXT;
+        UPDATE task_instances SET reminder_at = scheduled_at WHERE reminder_at IS NULL;
+
+        CREATE TABLE config_versions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            version_no INTEGER NOT NULL UNIQUE,
+            config_json TEXT NOT NULL,
+            note TEXT,
+            created_by_account_id INTEGER REFERENCES accounts(id),
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE followups_v8 (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id INTEGER NOT NULL REFERENCES patients(id),
+            plan_version_id INTEGER REFERENCES plan_versions(id),
+            task_instance_id INTEGER REFERENCES task_instances(id),
+            feedback_id INTEGER REFERENCES task_feedback(id),
+            trigger_code TEXT NOT NULL,
+            problem_key TEXT NOT NULL,
+            priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('high', 'normal')),
+            title TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            evidence_json TEXT NOT NULL DEFAULT '{}',
+            status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'pending_confirmation', 'resolved', 'cancelled')),
+            resolution_note TEXT,
+            resolved_by_account_id INTEGER REFERENCES accounts(id),
+            resolved_at TEXT,
+            dedupe_key TEXT UNIQUE,
+            config_version INTEGER NOT NULL DEFAULT 1,
+            handled_by_account_id INTEGER REFERENCES accounts(id),
+            reopens_followup_id INTEGER,
+            adjust_count INTEGER NOT NULL DEFAULT 0,
+            last_adjusted_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        INSERT INTO followups_v8(id, patient_id, plan_version_id, task_instance_id, feedback_id, trigger_code, problem_key,
+                                 priority, title, reason, evidence_json, status, resolution_note, resolved_by_account_id,
+                                 resolved_at, dedupe_key, config_version, handled_by_account_id, reopens_followup_id,
+                                 adjust_count, last_adjusted_at, created_at, updated_at)
+        SELECT id, patient_id, plan_version_id, task_instance_id, feedback_id, trigger_code,
+               CASE WHEN dedupe_key LIKE 'T-01:%' THEN dedupe_key ELSE 'legacy:followup:' || id END,
+               priority, title, reason, evidence_json, status, resolution_note, resolved_by_account_id,
+               resolved_at, dedupe_key, 1, NULL, NULL, adjust_count, last_adjusted_at, created_at, updated_at
+        FROM followups;
+        DROP TABLE followups;
+        ALTER TABLE followups_v8 RENAME TO followups;
+        CREATE UNIQUE INDEX idx_followups_active_problem ON followups(problem_key) WHERE status IN ('open', 'in_progress', 'pending_confirmation');
+        CREATE INDEX idx_followups_patient_status ON followups(patient_id, status, created_at DESC);
+        CREATE INDEX idx_followups_status_priority ON followups(status, priority, created_at DESC);
+
+        CREATE TABLE followup_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            followup_id INTEGER NOT NULL REFERENCES followups(id),
+            event_type TEXT NOT NULL,
+            actor_account_id INTEGER REFERENCES accounts(id),
+            actor_role TEXT,
+            from_status TEXT,
+            to_status TEXT,
+            summary TEXT NOT NULL,
+            detail_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_followup_events_followup ON followup_events(followup_id, created_at, id);
+        INSERT INTO followup_events(followup_id, event_type, actor_account_id, actor_role, from_status, to_status, summary, detail_json, created_at)
+        SELECT id, 'created', NULL, 'system', NULL, status, '历史跟进记录（迁移导入）', '{}', created_at FROM followups;
+        CREATE TRIGGER trg_followup_events_no_update BEFORE UPDATE ON followup_events BEGIN SELECT RAISE(ABORT, 'followup events are append-only'); END;
+        CREATE TRIGGER trg_followup_events_no_delete BEFORE DELETE ON followup_events BEGIN SELECT RAISE(ABORT, 'followup events are append-only'); END;
+
+        CREATE TABLE trigger_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id INTEGER NOT NULL REFERENCES patients(id),
+            rule_code TEXT NOT NULL,
+            problem_key TEXT,
+            outcome TEXT NOT NULL,
+            followup_id INTEGER REFERENCES followups(id),
+            config_version INTEGER,
+            detail_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_trigger_logs_patient ON trigger_logs(patient_id, created_at DESC);
+
+        CREATE TABLE reminder_adjustments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            followup_id INTEGER NOT NULL UNIQUE REFERENCES followups(id),
+            patient_id INTEGER NOT NULL REFERENCES patients(id),
+            task_instance_id INTEGER NOT NULL REFERENCES task_instances(id),
+            plan_task_id INTEGER NOT NULL REFERENCES plan_tasks(id),
+            rule_code TEXT NOT NULL,
+            before_reminder_at TEXT NOT NULL,
+            after_reminder_at TEXT NOT NULL,
+            before_time TEXT,
+            after_time TEXT,
+            consent_version INTEGER,
+            config_version INTEGER,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            recipient_account_id INTEGER NOT NULL REFERENCES accounts(id),
+            recipient_role TEXT NOT NULL,
+            template TEXT NOT NULL,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            link TEXT,
+            related_type TEXT,
+            related_id TEXT,
+            dedupe_key TEXT UNIQUE,
+            is_read INTEGER NOT NULL DEFAULT 0,
+            read_at TEXT,
+            auto_reminder INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_messages_recipient ON messages(recipient_account_id, is_read, created_at DESC);
+        """,
+    ),
 ]

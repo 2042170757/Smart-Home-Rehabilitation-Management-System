@@ -12,6 +12,9 @@ from ..audit import log_audit
 from ..db import transaction
 from ..errors import ApiError
 from .patients import get_visible_patient
+from . import messages as messages_svc
+from . import rules_config as rules_config_svc
+from . import rules as rules_svc
 
 FEEDBACK_STATES = ("completed", "partial", "not_completed")
 STATE_LABELS = {"completed": "已完成", "partial": "部分完成", "not_completed": "未完成"}
@@ -223,20 +226,51 @@ def _ensure_discomfort_followup(conn: sqlite3.Connection, feedback_id: int, inst
                 "UPDATE followups SET reason = ?, evidence_json = ?, updated_at = ? WHERE id = ?",
                 (reason[:500], json.dumps(evidence, ensure_ascii=False), timeutil.now_iso(), int(existing["id"])),
             )
+            conn.execute(
+                "INSERT INTO followup_events(followup_id, event_type, actor_account_id, actor_role, from_status, to_status, summary, detail_json, created_at) VALUES (?, 'evidence_appended', ?, ?, ?, ?, ?, ?, ?)",
+                (int(existing["id"]), int(row["reported_by_account_id"]), "patient" if row["source"] == "patient" else "medical", existing["status"], existing["status"], "追加/更新身体不适证据", json.dumps(evidence, ensure_ascii=False), timeutil.now_iso()),
+            )
         return int(existing["id"]), False
     now = timeutil.now_iso()
+    cfg = rules_config_svc.get_current_config(conn)
     cur = conn.execute(
         """
-        INSERT INTO followups(patient_id, plan_version_id, task_instance_id, feedback_id, trigger_code, priority,
-                              title, reason, evidence_json, status, dedupe_key, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'T-01', 'high', ?, ?, ?, 'open', ?, ?, ?)
+        INSERT INTO followups(patient_id, plan_version_id, task_instance_id, feedback_id, trigger_code, problem_key, priority,
+                              title, reason, evidence_json, status, dedupe_key, config_version, created_at, updated_at)
+        VALUES (?, ?, ?, ?, 'T-01', ?, 'high', ?, ?, ?, 'open', ?, ?, ?, ?)
         """,
         (
             int(row["patient_id"]), int(row["plan_version_id"]), int(row["task_instance_id"]), feedback_id,
-            "身体不适高优跟进", reason[:500], json.dumps(evidence, ensure_ascii=False), dedupe_key, now, now,
+            dedupe_key, "身体不适高优跟进", reason[:500], json.dumps(evidence, ensure_ascii=False), dedupe_key,
+            int(cfg["version_no"]), now, now,
         ),
     )
     followup_id = int(cur.lastrowid)
+    conn.execute(
+        "INSERT INTO followup_events(followup_id, event_type, actor_account_id, actor_role, from_status, to_status, summary, detail_json, created_at) VALUES (?, 'created', ?, ?, NULL, 'open', ?, ?, ?)",
+        (followup_id, int(row["reported_by_account_id"]), "patient" if row["source"] == "patient" else "medical", "触发 T-01 身体不适高优跟进；不受冷却抑制、不自动改计划", json.dumps({"trigger_code": "T-01", "config_version": cfg["version_no"], "dedupe_key": dedupe_key}, ensure_ascii=False), now),
+    )
+    # 患者回执（交易性，不占自动提醒配额） + 所有正常医护站内通知
+    templates = cfg["config"].get("message_templates", {})
+    patient_row = conn.execute("SELECT account_id FROM patients WHERE id = ?", (int(row["patient_id"]),)).fetchone()
+    if patient_row is not None:
+        receipt = templates.get("discomfort_receipt", {"title": "身体不适已记录", "body": "你反馈的身体不适已记录并进入医护高优跟进。请先停止当前训练并联系医护；如症状严重或加重请及时就医。"})
+        messages_svc.send_message(
+            conn, recipient_account_id=int(patient_row["account_id"]), recipient_role="patient", template="discomfort_receipt",
+            title=receipt["title"], body=receipt["body"], link="/app/history", related_type="followup", related_id=followup_id,
+            dedupe_key=f"followup:{followup_id}:patient:receipt", auto_reminder=False,
+        )
+    assigned = templates.get("followup_assigned", {"title": "新的跟进待办", "body": "{title}：{reason}"})
+    sent_medical = messages_svc.notify_medical(
+        conn, template="followup_assigned", title=assigned["title"],
+        body=assigned["body"].format(title="身体不适高优跟进", reason=reason[:420]),
+        link=f"/workbench/followups/{followup_id}", related_type="followup", related_id=followup_id,
+        dedupe_prefix=f"followup:{followup_id}:high",
+    )
+    conn.execute(
+        "INSERT INTO followup_events(followup_id, event_type, actor_account_id, actor_role, from_status, to_status, summary, detail_json, created_at) VALUES (?, 'message_sent', NULL, 'system', 'open', 'open', ?, ?, ?)",
+        (followup_id, "已发送患者不适回执并通知所有正常医护账号", json.dumps({"medical_notified": sent_medical, "patient_receipt": patient_row is not None}, ensure_ascii=False), now),
+    )
     log_audit(
         conn,
         actor_account_id=int(row["reported_by_account_id"]),
@@ -314,6 +348,7 @@ def create_patient_feedback(conn: sqlite3.Connection, patient: sqlite3.Row, inst
         followup_id, _created = _ensure_discomfort_followup(conn, feedback_id, instance, request=request)
         row = _get_feedback_row(conn, feedback_id)
         log_audit(conn, actor_account_id=int(patient["account_id"]), actor_role="patient", action="feedback.created", entity_type="task_feedback", entity_id=feedback_id, patient_id=int(patient["id"]), after=_audit_feedback_summary(conn, row), reason="患者端提交任务反馈", request=request)
+    rules_svc.evaluate_feedback_rules(conn, int(patient["id"]), latest_feedback_id=feedback_id, request=request)
     return _result(conn, feedback_id, message="反馈已提交，感谢你的记录。", followup_id=followup_id)
 
 
@@ -348,6 +383,7 @@ def correct_patient_feedback(conn: sqlite3.Connection, patient: sqlite3.Row, fee
         followup_id, _created = _ensure_discomfort_followup(conn, feedback_id, instance, request=request)
         updated = _get_feedback_row(conn, feedback_id)
         log_audit(conn, actor_account_id=int(patient["account_id"]), actor_role="patient", action="feedback.corrected", entity_type="task_feedback", entity_id=feedback_id, patient_id=int(patient["id"]), before=before, after=_audit_feedback_summary(conn, updated), reason=reason, request=request)
+    rules_svc.evaluate_feedback_rules(conn, int(patient["id"]), latest_feedback_id=feedback_id, request=request)
     return _result(conn, feedback_id, message="反馈更正已保存，更正前后的内容与原因均已记录。", followup_id=followup_id)
 
 
@@ -376,6 +412,7 @@ def backfill_feedback(conn: sqlite3.Connection, account: sqlite3.Row, instance_i
         followup_id, _created = _ensure_discomfort_followup(conn, feedback_id, instance, request=request)
         row = _get_feedback_row(conn, feedback_id)
         log_audit(conn, actor_account_id=int(account["id"]), actor_role="medical", action="feedback.backfilled", entity_type="task_feedback", entity_id=feedback_id, patient_id=int(instance["patient_id"]), after=_audit_feedback_summary(conn, row), reason=reason, request=request)
+    rules_svc.evaluate_feedback_rules(conn, int(instance["patient_id"]), latest_feedback_id=feedback_id, request=request)
     return _result(conn, feedback_id, message="医护补录已保存，并记录补录原因、操作者与时间。", followup_id=followup_id, for_medical=True)
 
 
@@ -404,6 +441,7 @@ def correct_medical_feedback(conn: sqlite3.Connection, account: sqlite3.Row, fee
         followup_id, _created = _ensure_discomfort_followup(conn, feedback_id, instance, request=request)
         updated = _get_feedback_row(conn, feedback_id)
         log_audit(conn, actor_account_id=int(account["id"]), actor_role="medical", action="feedback.corrected", entity_type="task_feedback", entity_id=feedback_id, patient_id=int(row["patient_id"]), before=before, after=_audit_feedback_summary(conn, updated), reason=reason, request=request)
+    rules_svc.evaluate_feedback_rules(conn, int(row["patient_id"]), latest_feedback_id=feedback_id, request=request)
     return _result(conn, feedback_id, message="医护更正已保存，更正前后的内容与原因均已记录。", followup_id=followup_id, for_medical=True)
 
 
@@ -418,6 +456,7 @@ def _instance_public_with_feedback(conn: sqlite3.Connection, instance: sqlite3.R
         "id": instance["id"],
         "plan_version_id": instance["plan_version_id"],
         "plan_version_no": instance["version_no"] if "version_no" in instance.keys() else None,
+        "plan_task_id": instance["plan_task_id"],
         "task_code": instance["task_code"],
         "task_name": instance["task_name"],
         "scheduled_date": instance["scheduled_date"],
@@ -525,7 +564,7 @@ def list_followups(conn: sqlite3.Connection, *, status: str | None = "open", pri
     clauses = []
     params: list[Any] = []
     if status and status != "all":
-        if status not in ("open", "in_progress", "resolved"):
+        if status not in ("open", "in_progress", "pending_confirmation", "resolved", "cancelled"):
             raise ApiError(422, "INVALID_FOLLOWUP_STATUS", "跟进状态筛选不合法")
         clauses.append("f.status = ?")
         params.append(status)
@@ -551,12 +590,12 @@ def list_followups(conn: sqlite3.Connection, *, status: str | None = "open", pri
     ).fetchall()
     open_counts = conn.execute(
         """
-        SELECT SUM(CASE WHEN status IN ('open', 'in_progress') THEN 1 ELSE 0 END) AS open_total,
-               SUM(CASE WHEN status IN ('open', 'in_progress') AND priority = 'high' THEN 1 ELSE 0 END) AS high_open
+        SELECT SUM(CASE WHEN status IN ('open', 'in_progress', 'pending_confirmation') THEN 1 ELSE 0 END) AS open_total,
+               SUM(CASE WHEN status IN ('open', 'in_progress', 'pending_confirmation') AND priority = 'high' THEN 1 ELSE 0 END) AS high_open
         FROM followups
         """
     ).fetchone()
     return {
-        "followups": [followup_public(r) for r in rows],
+        "followups": [rules_svc.followup_public(r) for r in rows],
         "counts": {"open_total": int(open_counts["open_total"] or 0), "high_open": int(open_counts["high_open"] or 0)},
     }

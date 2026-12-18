@@ -351,13 +351,14 @@ def patient_home(conn: sqlite3.Connection, account: sqlite3.Row) -> dict:
         (int(patient["id"]), today_local),
     ).fetchone()["n"]
     active_plan = conn.execute("SELECT id, version_no FROM plan_versions WHERE patient_id = ? AND status = 'active'", (int(patient["id"]),)).fetchone()
+    unread_messages = conn.execute("SELECT COUNT(*) AS n FROM messages WHERE recipient_account_id = ? AND is_read = 0", (int(account["id"]),)).fetchone()["n"]
     return {
         "account": account_public(account),
         "patient": patient_public(patient),
         "preference": preference_public(pref),
         "summary": {
             "today_tasks": int(today_tasks),
-            "unread_messages": 0,
+            "unread_messages": int(unread_messages),
             "assessments": int(assessment_count),
             "reference_plans": int(reference_count),
             "active_plan_id": int(active_plan["id"]) if active_plan is not None else None,
@@ -374,8 +375,8 @@ def medical_home(conn: sqlite3.Connection, account: sqlite3.Row) -> dict:
     pending_reviews = conn.execute("SELECT COUNT(*) AS n FROM plan_versions WHERE status = 'pending_review'").fetchone()["n"]
     followup_counts = conn.execute(
         """
-        SELECT SUM(CASE WHEN status IN ('open', 'in_progress') THEN 1 ELSE 0 END) AS open_total,
-               SUM(CASE WHEN status IN ('open', 'in_progress') AND priority = 'high' THEN 1 ELSE 0 END) AS high_open
+        SELECT SUM(CASE WHEN status IN ('open', 'in_progress', 'pending_confirmation') THEN 1 ELSE 0 END) AS open_total,
+               SUM(CASE WHEN status IN ('open', 'in_progress', 'pending_confirmation') AND priority = 'high' THEN 1 ELSE 0 END) AS high_open
         FROM followups
         """
     ).fetchone()

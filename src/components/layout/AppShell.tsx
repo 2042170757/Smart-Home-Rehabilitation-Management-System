@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Activity, CalendarCheck, ChevronRight, FileText, History, LayoutDashboard, LogOut, ShieldCheck, Stethoscope, User } from 'lucide-react';
+import { Activity, BellRing, CalendarCheck, ChevronRight, ClipboardList, FileText, History, LayoutDashboard, LogOut, Settings, ShieldCheck, Stethoscope, User } from 'lucide-react';
 import { BrandMark } from '../BrandMark';
 import { useAuthStore } from '../../stores/authStore';
 import { ROLE_LABELS, roleHome } from '../../lib/display';
@@ -20,14 +20,17 @@ const NAV_BY_ROLE: Record<Role, NavItem[]> = {
     { path: '/app/clinical', label: '评估与方案', hint: '当前评估与参考方案（只读）', icon: FileText, exact: true },
     { path: '/app/plan', label: '康复计划', hint: '当前生效计划与今日任务', icon: CalendarCheck, exact: true },
     { path: '/app/history', label: '执行记录', hint: '任务反馈与更正历史', icon: History, exact: true },
+    { path: '/app/messages', label: '消息中心', hint: '站内提醒、核实与调整通知', icon: BellRing, exact: true },
     { path: '/app/profile', label: '我的档案', hint: '患者资料与提醒偏好', icon: User, exact: true },
   ],
   medical: [
     { path: '/workbench', label: '工作台', hint: '待办与整体概况', icon: LayoutDashboard, exact: true },
     { path: '/workbench/patients', label: '患者', hint: '全部患者与档案', icon: Stethoscope },
+    { path: '/workbench/followups', label: '跟进待办', hint: '不适高优与规则跟进', icon: ClipboardList },
   ],
   admin: [
     { path: '/admin/accounts', label: '账号管理', hint: '审核、启停与重置密码', icon: ShieldCheck, exact: true },
+    { path: '/admin/config', label: '系统配置', hint: '规则阈值、冷却与消息模板', icon: Settings, exact: true },
   ],
 };
 
@@ -111,10 +114,10 @@ export function AppShell({ children }: AppShellProps) {
           <div className="rounded-2xl bg-[var(--bg-subtle)] px-3 py-3">
             <div className="flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
               <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--color-primary)]" />
-              当前阶段：账号、档案、临床、计划与执行反馈
+              当前阶段：账号、档案、临床、计划、反馈与规则跟进
             </div>
             <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--text-tertiary)]">
-              规则跟进、站内消息与阶段分析将随切片逐步开放。
+              阶段画像、证据校验与计划调整审核将随下一阶段开放。
             </p>
           </div>
           <div className="flex items-center gap-3 px-1">

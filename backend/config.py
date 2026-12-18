@@ -68,3 +68,11 @@ def llm_timeout_seconds() -> int:
 
 def llm_health_timeout_seconds() -> int:
     return max(1, _int_env("LLM_HEALTH_TIMEOUT_SECONDS", 3))
+
+
+def patrol_enabled() -> bool:
+    return os.getenv("PATROL_ENABLED", "1").strip() != "0"
+
+
+def patrol_interval_seconds() -> int:
+    return max(15, _int_env("PATROL_INTERVAL_SECONDS", 120))

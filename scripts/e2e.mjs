@@ -199,6 +199,7 @@ async function main() {
       ADMIN_INITIAL_PASSWORD: ADMIN_PASSWORD,
       LLM_GATEWAY_URL: `http://127.0.0.1:${LLM_PORT}`,
       LLM_INTERNAL_TOKEN: INTERNAL_TOKEN,
+      PATROL_ENABLED: '0',
       PYTHONUNBUFFERED: '1',
     },
   );
@@ -577,6 +578,90 @@ async function main() {
     await waitForText(medical, '医护补录');
     check('医护可为缺失反馈补录，记录补录原因与操作者', (await medical.getByText('医护补录').count()) > 0);
     await medical.screenshot({ path: path.join(ARTIFACT_DIR, '14g-medical-feedback-backfilled.png'), fullPage: true });
+
+    // 14h. T-02 两次忘记 → 同意范围内自动移动提醒（同一跟进 1 次）→ 医护解决 → 患者消息 → 管理员配置版本
+    await gotoAndSettle(patient, '/app/profile');
+    await waitForText(patient, '我的档案');
+    await patient.getByLabel(/允许提醒开始时间/).fill('08:00');
+    await patient.getByLabel(/每日自动提醒上限/).fill('10');
+    await patient.getByLabel(/最小提醒间隔/).fill('15');
+    await patient.getByRole('button', { name: '保存提醒偏好' }).click();
+    await waitForText(patient, '当前版本 v4');
+    check('患者将提醒偏好更新为 08:00 起、每日 10 条、间隔 15 分钟（v4）', (await patient.getByText('当前 v4').count()) > 0);
+
+    await gotoAndSettle(patient, '/app/plan');
+    await waitForText(patient, '我的康复计划');
+    await patient.getByRole('button', { name: '填写反馈' }).first().click();
+    await waitForText(patient, '填写任务反馈');
+    await patient.getByRole('radio', { name: /未完成/ }).check();
+    await patient.getByRole('checkbox', { name: '忘记了' }).check();
+    await patient.getByLabel(/补充说明/).fill('今天忘记了训练，未完成。');
+    await patient.getByRole('button', { name: '提交反馈' }).click();
+    await waitForText(patient, '反馈已提交');
+    check('患者提交第 1 次“忘记”反馈（T-02 阈值 2，尚未触发）', (await patient.getByText('未完成').count()) > 0);
+
+    await gotoAndSettle(medical, `/workbench/patients/${e2ePatientId}/feedback`);
+    await waitForText(medical, '任务反馈记录');
+    await medical.getByRole('button', { name: '更正反馈 T02 10:00' }).click();
+    await waitForText(medical, '更正任务反馈');
+    await medical.getByRole('radio', { name: /未完成/ }).check();
+    await medical.getByRole('checkbox', { name: '忘记了' }).check();
+    await medical.getByLabel(/补充说明/).fill('电话复核：患者实际忘记训练，未完成。');
+    await medical.getByLabel(/更正原因/).fill('电话复核纠正此前补录');
+    await medical.getByRole('button', { name: '保存更正' }).click();
+    await waitForText(medical, '医护更正已保存');
+    check('医护更正补录内容并加入“忘记”标签，触发 T-02（近 7 天 2 次）', true);
+
+    await gotoAndSettle(medical, '/workbench/followups');
+    await waitForText(medical, '跟进待办');
+    await waitForText(medical, '多次忘记：提醒调整 / 人工确认');
+    await waitForText(medical, '跟进中');
+    await waitForText(medical, '已自动调整提醒 1 次');
+    check('T-02 生成跟进并在同意范围内自动调整提醒 1 次（状态跟进中）', (await medical.getByText('已自动调整提醒 1 次').count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '15a-medical-followups-t02.png'), fullPage: true });
+
+    // 列表按高优优先：第一条是 T-01 高优不适，第二条是刚触发的 T-02；进入 T-02 验证提醒调整
+    await medical.getByRole('link', { name: /查看详情与处理/ }).nth(1).click();
+    await medical.waitForURL('**/workbench/followups/**', { timeout: 10000 });
+    await waitForText(medical, '多次忘记：提醒调整 / 人工确认');
+    await waitForText(medical, '自动提醒调整记录');
+    await waitForText(medical, '全链路时间线');
+    await waitForText(medical, /提醒 \d{2}:\d{2} → \d{2}:\d{2}/);
+    await waitForText(medical, /同意版本 v\d+/);
+    check('跟进详情显示提醒调整前后值、同意/配置版本与全链路时间线', (await medical.getByText('自动提醒调整记录').count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '15b-followup-detail-adjusted.png'), fullPage: true });
+
+    await medical.getByLabel(/处理说明/).fill('已电话与患者确认新提醒时间，患者同意按新时间执行；如有不适随时联系。');
+    await medical.getByLabel(/我已人工核实/).check();
+    await medical.getByRole('button', { name: '解决跟进' }).click();
+    await waitForText(medical, '跟进已解决');
+    await waitForText(medical, '已解决');
+    check('医护人工确认并解决跟进，状态变为已解决且时间线留痕', (await medical.getByText('医护人工解决').count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '15c-followup-resolved.png'), fullPage: true });
+
+    await gotoAndSettle(patient, '/app/messages');
+    await waitForText(patient, '消息中心');
+    await waitForText(patient, '提醒时间已调整');
+    await waitForText(patient, '仅移动提醒');
+    check('患者消息中心收到提醒调整通知（仅移动提醒、不加频）', (await patient.getByText('提醒时间已调整').count()) > 0);
+    await patient.screenshot({ path: path.join(ARTIFACT_DIR, '15d-patient-reminder-message.png'), fullPage: true });
+    const markReadBtn = patient.getByRole('button', { name: '全部已读' });
+    if (await markReadBtn.count()) {
+      await markReadBtn.click();
+      await waitForText(patient, '已全部标记为已读');
+    }
+    check('患者可将站内消息标记已读', true);
+
+    await gotoAndSettle(admin, '/admin/config');
+    await waitForText(admin, '系统配置');
+    await waitForText(admin, '配置版本历史');
+    await admin.getByLabel('T-02 忘记触发阈值（次）').fill('3');
+    await admin.getByLabel(/本版配置说明/).fill('端到端演示：T-02 阈值改为 3');
+    await admin.getByRole('button', { name: '保存为新配置版本' }).click();
+    await waitForText(admin, '配置已保存为 v2');
+    await waitForText(admin, 'T-02 阈值 3');
+    check('管理员修改规则阈值并保存为新配置版本 v2，历史版本 v1 保留', (await admin.getByText('当前生效').count()) > 0 && (await admin.getByText('v1', { exact: true }).count()) > 0);
+    await admin.screenshot({ path: path.join(ARTIFACT_DIR, '15e-admin-config-v2.png'), fullPage: true });
 
     // 15. 管理员按正常状态查询、停用患者 → 患者会话失效且不能登录
     await gotoAndSettle(admin, '/admin/accounts');

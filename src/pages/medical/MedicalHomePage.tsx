@@ -204,6 +204,15 @@ export function MedicalHomePage() {
               </div>
             </div>
             <div className="flex items-start gap-2.5 rounded-xl bg-[var(--bg-subtle)] px-3.5 py-3">
+              <ClipboardList size={17} className="text-[var(--color-primary)] mt-0.5 shrink-0" />
+              <div>
+                <div className="text-sm font-semibold text-[var(--text-primary)]">规则驱动跟进、提醒调整与站内消息</div>
+                <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  T-02 多次忘记/T-04 时间不合适在同意范围内自动移动提醒（同一跟进仅 1 次、不自动加频），T-03 讲解、T-06 人工复核、T-05 无反馈核实（不判未完成）；共享跟进池状态机 + 全链路时间线；患者消息中心与管理员配置版本。
+                </p>
+              </div>
+            </div>
+            <div className="flex items-start gap-2.5 rounded-xl bg-[var(--bg-subtle)] px-3.5 py-3">
               <ShieldCheckIcon />
               <div>
                 <div className="text-sm font-semibold text-[var(--text-primary)]">账号权限与操作留痕</div>
@@ -274,8 +283,6 @@ export function MedicalHomePage() {
           <Card variant="subtle" padding="lg">
             <h2 className="text-sm font-bold text-[var(--text-primary)]">后续切片将开放</h2>
             <ul className="mt-3 space-y-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-              <li>· 规则自动跟进（忘记、不理解、时间不合适、无反馈核实）与去重冷却</li>
-              <li>· 站内消息、提醒调整（同一跟进最多 1 次、偏好内移动）与管理员配置</li>
               <li>· 阶段快照、证据校验、LLM 阶段分析与计划调整审核</li>
               <li>· 工作台统计、阶段报告与关怀建议（P1）</li>
             </ul>

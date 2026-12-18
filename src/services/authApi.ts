@@ -13,7 +13,9 @@ import type {
   FeedbackHistoryResponse,
   FeedbackMutationResponse,
   FollowupListResponse,
+  FollowupDetail,
 } from '../types/feedback';
+import type { AdminConfigResponse, MessagesResponse, RuleConfig } from '../types/rules';
 import type {
   Account,
   AdminAccount,
@@ -74,6 +76,9 @@ export const patientApi = {
       body: payload,
     }),
   history: (days = 14) => apiRequest<FeedbackHistoryResponse>(`/patient/history?days=${days}`),
+  messages: () => apiRequest<MessagesResponse>('/patient/messages'),
+  readMessage: (id: number) => apiRequest<{ message: string }>(`/patient/messages/${id}/read`, { method: 'POST' }),
+  readAllMessages: () => apiRequest<{ message: string }>('/patient/messages/read-all', { method: 'POST' }),
 };
 
 export const adminApi = {
@@ -181,6 +186,41 @@ export const medicalApi = {
     apiRequest<FeedbackMutationResponse>(`/medical/feedback/${feedbackId}`, {
       method: 'PUT',
       body: payload,
+    }),
+  followup: (id: number) => apiRequest<{ followup: FollowupDetail }>(`/medical/followups/${id}`),
+  startFollowup: (id: number) => apiRequest<{ message: string; followup: FollowupDetail }>(`/medical/followups/${id}/start`, { method: 'POST' }),
+  pendingFollowup: (id: number, reason: string) =>
+    apiRequest<{ message: string; followup: FollowupDetail }>(`/medical/followups/${id}/pending-confirmation`, {
+      method: 'POST',
+      body: { reason },
+    }),
+  resolveFollowup: (id: number, note: string, manualConfirmed: boolean) =>
+    apiRequest<{ message: string; followup: FollowupDetail }>(`/medical/followups/${id}/resolve`, {
+      method: 'POST',
+      body: { note, manual_confirmed: manualConfirmed },
+    }),
+  cancelFollowup: (id: number, reason: string) =>
+    apiRequest<{ message: string; followup: FollowupDetail }>(`/medical/followups/${id}/cancel`, {
+      method: 'POST',
+      body: { reason },
+    }),
+  reopenFollowup: (id: number, reason: string) =>
+    apiRequest<{ message: string; followup: FollowupDetail }>(`/medical/followups/${id}/reopen`, {
+      method: 'POST',
+      body: { reason },
+    }),
+  patrol: () => apiRequest<{ message: string; checked: number; created: number; skipped: number }>('/medical/patrol', { method: 'POST' }),
+  messages: () => apiRequest<MessagesResponse>('/medical/messages'),
+  readMedicalMessage: (id: number) => apiRequest<{ message: string }>(`/medical/messages/${id}/read`, { method: 'POST' }),
+  readAllMedicalMessages: () => apiRequest<{ message: string }>('/medical/messages/read-all', { method: 'POST' }),
+};
+
+export const adminApiExtra = {
+  config: () => apiRequest<AdminConfigResponse>('/admin/config'),
+  updateConfig: (config: RuleConfig, note: string) =>
+    apiRequest<{ message: string } & AdminConfigResponse>('/admin/config', {
+      method: 'PUT',
+      body: { config, note },
     }),
 };
 

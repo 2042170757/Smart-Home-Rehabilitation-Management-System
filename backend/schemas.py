@@ -142,3 +142,17 @@ class FeedbackBackfillRequest(StrictModel):
     tags: list[str] = []
     note: str = ""
     reason: str
+
+
+class FollowupReasonRequest(StrictModel):
+    reason: str
+
+
+class FollowupResolveRequest(StrictModel):
+    note: str
+    manual_confirmed: bool = False
+
+
+class ConfigUpdateRequest(StrictModel):
+    config: dict
+    note: str = ""

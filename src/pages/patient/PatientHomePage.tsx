@@ -88,6 +88,7 @@ export function PatientHomePage() {
   const clinicalDone = (data.summary.assessments ?? 0) > 0 && (data.summary.reference_plans ?? 0) > 0;
   const planDone = data.summary.active_plan_id != null;
   const todayTasks = data.summary.today_tasks ?? 0;
+  const unreadMessages = data.summary.unread_messages ?? 0;
   const steps = [
     { key: 'account', title: '账号审核通过', desc: '管理员已通过患者/家属账号注册审核', state: 'done' as const },
     { key: 'profile', title: '完善患者档案', desc: '补全档案并设置提醒偏好，档案状态为“完整”', state: 'done' as const },
@@ -194,10 +195,12 @@ export function PatientHomePage() {
             <span className="text-xs text-[var(--text-muted)]">站内消息</span>
             <BellRing size={17} className="text-[var(--text-muted)]" />
           </div>
-          <div className="mt-1.5 text-2xl font-extrabold text-[var(--text-tertiary)]">待开放</div>
-          <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
-            任务提醒、无反馈核实与计划生效通知将在后续切片接入。
-          </p>
+          <div className={`mt-1.5 text-2xl font-extrabold ${unreadMessages > 0 ? 'text-[var(--color-primary)]' : 'text-[var(--text-primary)]'}`}>
+            {unreadMessages} <span className="text-sm font-semibold text-[var(--text-secondary)]">条未读</span>
+          </div>
+          <Link to="/app/messages" className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-primary)] hover:underline">
+            查看消息中心 <ArrowRight size={13} />
+          </Link>
         </Card>
       </div>
 

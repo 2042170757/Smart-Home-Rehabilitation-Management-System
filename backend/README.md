@@ -1,6 +1,6 @@
 # 家康后端（FastAPI + SQLite）
 
-P0 切片 1–5：账号注册审核、三类角色与对象级权限、患者档案、提醒偏好版本化、审计；临床评估、参考方案（只追加/更正）与资料完整性检查；内部结构化 LLM 网关调用与 `llm_invocations` 审计；人工/AI 计划草案、提交冻结、审核生效、唯一 active、任务实例与版本差异；任务三态反馈、患者 24h 更正、医护更正/补录、修订历史、身体不适 T-01 高优跟进与执行记录回放。规则跟进、站内消息、阶段画像等将在后续切片接入。
+P0 切片 1–6：账号注册审核、三类角色与对象级权限、患者档案、提醒偏好版本化、审计；临床评估、参考方案（只追加/更正）与资料完整性检查；内部结构化 LLM 网关调用与 `llm_invocations` 审计；人工/AI 计划草案、提交冻结、审核生效、唯一 active、任务实例与版本差异；任务三态反馈、患者 24h 更正、医护更正/补录、修订历史、身体不适 T-01 高优跟进与执行记录回放；T-02～T-06 规则跟进、去重冷却、随访状态机与时间线、同意范围内提醒调整、站内消息、无反馈巡检与管理员配置版本。阶段画像/LLM 阶段分析与调整草案将在下一阶段接入。
 
 ## 启动
 
@@ -87,6 +87,11 @@ npm run dev:all            # 后端 :8000 + Node LLM 网关 :8002 + Vite :5175
 | `POST /api/medical/task-instances/{id}/feedback` | 医护补录（必须 reason；报告人记为医护补录；已有反馈 409） |
 | `PUT /api/medical/feedback/{id}` | 医护更正（不受 24h 限制；必须 reason；保留原 reporter/source 与修订历史） |
 | `GET /api/medical/followups?status=&priority=&patient_id=` | 共享跟进待办列表 + open/high 计数（当前含 T-01 高优不适） |
+| `GET /api/medical/followups/{id}` | 跟进详情：证据、事件时间线、提醒调整记录、消息、allowed_actions |
+| `POST /api/medical/followups/{id}/start|pending-confirmation|resolve|cancel|reopen` | 状态机：开始/转人工确认(原因)/解决(说明+人工确认)/取消(原因)/重开(原因) |
+| `POST /api/medical/patrol` | 手动执行无反馈巡检（内置线程也按间隔执行 T-05；`PATROL_ENABLED=0` 可关闭） |
+| `GET/POST /api/medical/messages*`、`GET/POST /api/patient/messages*` | 医护/患者站内消息列表、未读、标记已读/全部已读 |
+| `GET/PUT /api/admin/config` | 管理员读取/更新配置版本（规则阈值、冷却、提醒前移、自动调整开关、消息模板）；每次更新新建版本 |
 
 > 注册/登录/当前用户等返回结构见 `src/types/auth.ts` 与 `backend/schemas.py`；未列出的旧 `/api/integration/*`、家庭码与量表/打卡/处方接口已全部移除。
 
@@ -121,6 +126,17 @@ npm run dev:all            # 后端 :8000 + Node LLM 网关 :8002 + Vite :5175
 - 历史：`feedback_history` 返回最近 N 天（1–60）非取消任务或含反馈的旧版本任务；每项含反馈及其修订；没有反馈的项保持 `pending`，并明示“不会被判定为未完成”。
 - 权限：患者仅本人历史/本人反馈；医护可查看全部患者并补录/更正；管理员不可访问以上接口。
 
+## 规则跟进、提醒调整、站内消息与配置（切片 6）
+
+- 迁移 v8：重建 `followups`（状态 `open/in_progress/pending_confirmation/resolved/cancelled`；新增 `problem_key`、`config_version`、`handled_by_account_id`、`reopens_followup_id`；活动跟进按 `problem_key` 部分唯一），新增 `followup_events`（只追加）、`trigger_logs`、`reminder_adjustments`、`config_versions`、`messages`、`task_instances.reminder_at`。
+- 配置：`config_versions` 默认 v1（演示阈值，非临床标准）；`GET/PUT /api/admin/config` 仅管理员；每次保存生成 `version_no+1`，后端严格校验范围（阈值 1–10、窗 1–30 天、宽限 1–168h、冷却 0–168h、前移 5–120min）；审计 `admin.config.updated`；历史触发/跟进保留其 `config_version`。
+- 规则（反馈/更正/补录后评估；T-01 在反馈事务内即时处理）：T-02 近 N 天 `forgot` ≥阈值 → 同意范围内调整提醒或 `pending_confirmation`；T-03 `unclear` ≥阈值 → 讲解/示范跟进；T-04 `time_unsuitable` ≥阈值 → 协商/先调提醒；T-06 `partial/not_completed` 且无明确原因（无标签或仅 other）≥阈值 → 人工复核；T-05 巡检：活动计划任务到期+宽限仍无反馈 → 核实跟进（绝不写 `not_completed`，每任务只核实一次）。
+- 去重/冷却/并发：`BEGIN IMMEDIATE` 事务内先查活动 `problem_key`，存在则追加证据/事件并记 `reused`；无活动时查最近已解决/取消，冷却期内只记 `suppressed_cooldown`，冷却后新建并填 `reopens_followup_id`（仅 resolved）；T-01 永不受冷却/活动唯一抑制（`problem_key=T-01:feedback:<id>`）；数据库部分唯一索引与 IntegrityError 兜底保证并发只建一个；`trigger_logs` 记录 created/reused/suppressed_cooldown/pending_confirmation/skipped_verify_once。
+- 提醒调整：仅当患者当前偏好 `allow_reminders=true`、候选时间落在 allowed 时段、不在免打扰、候选日自动消息数+1 ≤ `daily_limit`、与其他待执行提醒间隔 ≥ `min_interval_minutes`、`reminder_at` 前移后仍晚于当前+5 分钟、存在该任务的未来 pending 实例时执行；只改 `task_instances.reminder_at`（不改 `scheduled_at`/`scheduled_time`）；同一跟进最多 1 次（`adjust_count` + `reminder_adjustments.followup_id` 唯一）；失败转 `pending_confirmation`；成功置 `in_progress`；写事件/审计/患者交易性调整通知；并发唯一冲突兜底。
+- 状态机：`open → in_progress`（开始处理）、`open/in_progress → pending_confirmation`（必须原因）、`open/in_progress/pending_confirmation → resolved`（处理说明 + `manual_confirmed=true` 人工确认；写 resolved_by/at）、活动 → `cancelled`（必须原因）、`resolved → in_progress`（重开必须原因；唯一冲突 409）；非法跳转 409；每次状态变化/证据/调整/消息写 `followup_events`（只追加）。
+- 站内消息：`messages`；模板与 `dedupe_key` 唯一；自动提醒（`verification`）严格按患者提醒偏好（关闭/允许时段/免打扰/每日上限/最小间隔）不满足则不发，仍保留跟进并记录 `message_suppressed`；T-01 高优通知所有正常医护账号（内部待办不受患者偏好限制）并发患者不适回执；调整通知为交易性不占自动配额。患者/医护可列表与标记已读，越权 403/404。
+- 巡检：`run_patrol` 供 `POST /api/medical/patrol` 与内置守护线程（`PATROL_ENABLED` 默认 1、`PATROL_INTERVAL_SECONDS` 默认 120；测试/E2E 设 0）；仅处理 active 计划中 `scheduled_at + grace_hours < now` 且无反馈的 pending 实例；补录后不改任务状态/不自动关跟进。
+
 ## 测试
 
 ```bash
@@ -128,7 +144,7 @@ python -m pytest backend/tests -q       # 36 项：账号审核/会话限流/对
 node scripts/e2e.mjs                     # 隔离后端+Vite+浏览器真实点击（详见根 README）
 ```
 
-- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`；当前切片 1–5 共 40 项 pytest。
+- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`、`PATROL_ENABLED=0`；当前切片 1–6 共 46 项 pytest。
 - 并发/去重/快照不可变/证据校验等约束随对应切片补充；已有权限与审计约束为后续基础。
 
 ## 目录
@@ -144,9 +160,13 @@ backend/
   services/llm_gateway.py # 内部 LLM 网关调用、llm_invocations 审计、错误映射、健康检查
   services/plans.py      # 计划草案/编辑/冻结/审核/任务实例/差异/患者当前计划
   services/feedback.py   # 三态反馈/24h 更正/医护补录/修订历史/T-01 高优跟进/反馈历史
+  services/rules.py      # T-02～T-06 规则、去重冷却、提醒调整、巡检、跟进状态机与时间线
+  services/rules_config.py # 配置版本、默认阈值/模板、校验与更新
+  services/messages.py   # 站内消息、模板替换、去重、偏好约束、未读/已读
   routers/auth.py|admin.py|patient.py|medical.py
   routers/plans.py       # /api/medical/plans/* 与 /api/patient/plan
   routers/feedback.py    # /api/patient/task-instances|feedback|history 与 /api/medical/followups|feedback-history|feedback
+  routers/followups.py   # 跟进详情/状态机/巡检/消息与 /api/admin/config
   seed.py                 # 合成演示种子 / --reset / --force
   tests/                  # pytest
 ```

@@ -135,19 +135,60 @@ export interface Followup {
   task_instance_id?: number | null;
   feedback_id?: number | null;
   trigger_code: string;
+  problem_key?: string;
   priority: 'high' | 'normal';
   title: string;
   reason: string;
   evidence: Record<string, unknown>;
-  status: 'open' | 'in_progress' | 'resolved';
+  status: 'open' | 'in_progress' | 'pending_confirmation' | 'resolved' | 'cancelled';
+  status_label?: string;
   resolution_note?: string | null;
   resolved_by_account_id?: number | null;
   resolved_at?: string | null;
   dedupe_key: string;
   adjust_count: number;
+  config_version?: number;
+  handled_by_account_id?: number | null;
+  reopens_followup_id?: number | null;
   last_adjusted_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface FollowupEvent {
+  id: number;
+  followup_id: number;
+  event_type: string;
+  actor_account_id?: number | null;
+  actor_role?: string | null;
+  from_status?: string | null;
+  to_status?: string | null;
+  summary: string;
+  detail: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ReminderAdjustment {
+  id: number;
+  followup_id: number;
+  task_instance_id: number;
+  plan_task_id: number;
+  rule_code: string;
+  before_reminder_at: string;
+  after_reminder_at: string;
+  before_time?: string | null;
+  after_time?: string | null;
+  consent_version?: number | null;
+  config_version?: number | null;
+  created_at: string;
+}
+
+export interface FollowupDetail extends Followup {
+  status_label: string;
+  events: FollowupEvent[];
+  reminder_adjustments: ReminderAdjustment[];
+  messages: Array<{ id: number; recipient_role: string; template: string; title: string; body: string; is_read: boolean; created_at: string }>;
+  allowed_actions: { start: boolean; pending_confirmation: boolean; resolve: boolean; cancel: boolean; reopen: boolean };
 }
 
 export interface FollowupListResponse {
