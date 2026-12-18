@@ -489,7 +489,7 @@ describe('Edge Case & Invalid Input Tests', () => {
   });
 
   it('应处理非数字年龄', () => {
-    const result = calculateRiskScore({ age: '不是数字' as any });
+    const result = calculateRiskScore({ age: '不是数字' as unknown as number });
     expect(result.total).toBeDefined();
     expect(result.factors.growthRisk).toBe(5);
   });
@@ -507,9 +507,9 @@ describe('Edge Case & Invalid Input Tests', () => {
 
   it('应处理null和undefined值', () => {
     const result = calculateRiskScore({
-      family_scoliosis: null as any,
+      family_scoliosis: null as unknown as undefined,
       back_pain: undefined,
-      adams_result: null as any,
+      adams_result: null as unknown as string,
     });
 
     expect(result.total).toBeDefined();

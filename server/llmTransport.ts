@@ -1,38 +1,149 @@
 /**
- * llmTransport — Low-level HTTPS transport with optional proxy support.
+ * llmTransport — Low-level HTTP(S) transport for the LLM proxy.
  *
- * Extracted from llmClient.ts to keep the LLM API functions focused on
- * request/response semantics rather than connection plumbing.
+ * Uses Node's native http/https module instead of global fetch so that:
+ *   - we can honor HTTPS_PROXY / HTTP_PROXY / NO_PROXY (incl. lowercase variants);
+ *   - we get full control over socket/idle timeouts and cancellation (AbortSignal);
+ *   - no TLS certificate verification is ever disabled. If the machine's CA store
+ *     is incomplete, TLS errors surface with actionable hints (NODE_EXTRA_CA_CERTS /
+ *     Node's `--use-system-ca`) instead of silently weakening security.
  *
- * Uses Node's native https module + https-proxy-agent because:
- * - Node 18+'s built-in fetch (undici) doesn't respect HTTP_PROXY/HTTPS_PROXY
- * - undici's ProxyAgent has compatibility issues across Node versions
+ * Proxy notes: only environment-variable proxies are supported. Windows "system
+ * proxy" (WinINET registry) is intentionally not read here; set HTTPS_PROXY in the
+ * shell or server/.env if a proxy is required. Loopback and NO_PROXY hosts bypass
+ * the proxy.
  */
 
 import https from 'node:https';
 import http from 'node:http';
-import { URL } from 'node:url';
-import { createRequire } from 'node:module';
+import { HttpsProxyAgent } from 'https-proxy-agent';
+
+// ── Error types ──
+
+export class HttpTimeoutError extends Error {
+  constructor(message = 'Request timed out') {
+    super(message);
+    this.name = 'HttpTimeoutError';
+  }
+}
+
+export class HttpAbortError extends Error {
+  constructor(message = 'Request aborted') {
+    super(message);
+    this.name = 'HttpAbortError';
+  }
+}
+
+/** 将 AbortSignal.reason 归一化为 Error（保留调用方传入的 Error 实例）。 */
+function abortErrorFrom(signal?: AbortSignal): Error {
+  const reason: unknown = signal?.reason;
+  if (reason instanceof Error) return reason;
+  if (typeof reason === 'string' && reason.length > 0) return new HttpAbortError(reason);
+  return new HttpAbortError('Request aborted');
+}
 
 // ── Proxy agent (lazy-init) ──
 
-let HttpsProxyAgent: any = undefined;
-try {
-  const _require = createRequire(import.meta.url);
-  const mod = _require('https-proxy-agent');
-  HttpsProxyAgent = mod.HttpsProxyAgent;
-} catch {
-  // https-proxy-agent not installed — fall back to direct connection
+function readEnvTrimmed(name: string): string | undefined {
+  const raw = process.env[name];
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
 }
 
-export function createProxyAgent(targetUrl: string): http.Agent | https.Agent | undefined {
-  const proxyUrl = process.env.HTTPS_PROXY || process.env.HTTP_PROXY;
-  if (!proxyUrl || !HttpsProxyAgent) return undefined;
+/** 按目标协议选择代理地址（大写优先，同时兼容常见的小写写法）。 */
+export function resolveProxyUrl(targetProtocol: string): string | undefined {
+  if (targetProtocol === 'https:') {
+    return (
+      readEnvTrimmed('HTTPS_PROXY') ||
+      readEnvTrimmed('https_proxy') ||
+      readEnvTrimmed('HTTP_PROXY') ||
+      readEnvTrimmed('http_proxy') ||
+      readEnvTrimmed('ALL_PROXY') ||
+      readEnvTrimmed('all_proxy')
+    );
+  }
+  return (
+    readEnvTrimmed('HTTP_PROXY') ||
+    readEnvTrimmed('http_proxy') ||
+    readEnvTrimmed('ALL_PROXY') ||
+    readEnvTrimmed('all_proxy')
+  );
+}
 
-  // Only use proxy for external URLs (not localhost)
-  if (targetUrl.includes('localhost') || targetUrl.includes('127.0.0.1')) return undefined;
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return (
+    host === 'localhost' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host === '0.0.0.0' ||
+    host.startsWith('127.')
+  );
+}
 
-  return new HttpsProxyAgent(proxyUrl);
+/** 解析 NO_PROXY / no_proxy（逗号分隔；支持 *、域名后缀、可选端口）。 */
+export function shouldBypassProxy(url: URL): boolean {
+  if (isLoopbackHost(url.hostname)) return true;
+
+  const host = url.hostname.toLowerCase();
+  const port = url.port || (url.protocol === 'https:' ? '443' : '80');
+  const noProxy = readEnvTrimmed('NO_PROXY') || readEnvTrimmed('no_proxy');
+  if (!noProxy) return false;
+
+  for (const rawEntry of noProxy.split(',')) {
+    let entry = rawEntry.trim().toLowerCase();
+    if (!entry) continue;
+    if (entry === '*') return true;
+
+    entry = entry.replace(/^https?:\/\//, '').split('/')[0];
+    let entryHost = entry;
+    let entryPort: string | undefined;
+
+    // IPv6 字面量 [::1]:8000 或普通 host[:port]
+    const bracketMatch = entry.match(/^(\[[^\]]+\])(?::(\d+))?$/);
+    const plainMatch = entry.match(/^([^:]+)(?::(\d+))?$/);
+    if (bracketMatch) {
+      entryHost = bracketMatch[1];
+      entryPort = bracketMatch[2];
+    } else if (plainMatch) {
+      entryHost = plainMatch[1];
+      entryPort = plainMatch[2];
+    }
+
+    if (entryPort && entryPort !== port) continue;
+
+    if (entryHost.startsWith('.')) {
+      if (host.endsWith(entryHost)) return true;
+    } else if (host === entryHost || host.endsWith(`.${entryHost}`)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function createProxyAgent(targetUrl: string): http.Agent | undefined {
+  let url: URL;
+  try {
+    url = new URL(targetUrl);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+  if (shouldBypassProxy(url)) return undefined;
+
+  const proxyUrl = resolveProxyUrl(url.protocol);
+  if (!proxyUrl) return undefined;
+
+  try {
+    // HttpsProxyAgent 通过 HTTP CONNECT 隧道转发，目标侧 TLS 仍由 Node 校验证书。
+    return new HttpsProxyAgent(proxyUrl) as unknown as http.Agent;
+  } catch {
+    // 不打印 proxyUrl（可能含凭据）；直接回退为直连。
+    console.warn('[LLM] Proxy configuration is invalid; falling back to a direct connection');
+    return undefined;
+  }
 }
 
 // ── HTTP helpers ──
@@ -47,18 +158,29 @@ export interface HttpRequestOptions {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
-  agent?: http.Agent | https.Agent;
+  agent?: http.Agent;
+  /** 连接 / socket 空闲超时（毫秒） */
   timeout?: number;
+  signal?: AbortSignal;
 }
 
 /**
  * Perform a non-streaming HTTP request and return status + body.
+ * Rejects with HttpTimeoutError / HttpAbortError for timeout and cancellation.
  */
 export function httpsRequest(urlStr: string, options: HttpRequestOptions = {}): Promise<HttpResult> {
   return new Promise((resolve, reject) => {
-    const url = new URL(urlStr);
+    let url: URL;
+    try {
+      url = new URL(urlStr);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+
     const isHttps = url.protocol === 'https:';
     const mod = isHttps ? https : http;
+    const timeoutMs = options.timeout ?? 30000;
 
     const reqOpts: https.RequestOptions = {
       hostname: url.hostname,
@@ -67,38 +189,98 @@ export function httpsRequest(urlStr: string, options: HttpRequestOptions = {}): 
       method: options.method || 'GET',
       headers: {
         ...options.headers,
-        'Content-Length': options.body ? Buffer.byteLength(options.body).toString() : undefined,
+        ...(options.body !== undefined
+          ? { 'Content-Length': Buffer.byteLength(options.body).toString() }
+          : {}),
       },
       agent: options.agent,
-      timeout: options.timeout ?? 30000,
+      timeout: timeoutMs,
     };
+
+    let settled = false;
+
+    const cleanup = (): void => {
+      options.signal?.removeEventListener('abort', onAbort);
+    };
+    const settle = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn();
+    };
+    // 说明：onAbort 在 req 初始化后才可能被调用（见下方 signal 注册位置），
+    // 因此闭包内引用后面声明的 const req 是安全的。
+    function onAbort(): void {
+      const err = abortErrorFrom(options.signal);
+      req.destroy(err);
+      settle(() => reject(err));
+    }
 
     const req = mod.request(reqOpts, (res) => {
       let data = '';
-      res.on('data', (chunk: Buffer) => { data += chunk.toString(); });
-      res.on('end', () => resolve({ status: res.statusCode || 0, body: data, headers: res.headers }));
+      res.setEncoding('utf8');
+      res.on('data', (chunk: string) => {
+        data += chunk;
+      });
+      res.on('end', () => {
+        settle(() => resolve({ status: res.statusCode || 0, body: data, headers: res.headers }));
+      });
+      res.on('error', (err) => {
+        settle(() => reject(err));
+      });
+      res.on('aborted', () => {
+        settle(() => reject(new Error('Response aborted before completion')));
+      });
     });
 
-    req.on('error', reject);
-    req.on('timeout', () => { req.destroy(); reject(new Error('Request timeout')); });
+    req.on('error', (err) => {
+      settle(() => reject(err));
+    });
+    req.on('timeout', () => {
+      const err = new HttpTimeoutError(`Request timed out after ${timeoutMs}ms`);
+      req.destroy(err);
+      settle(() => reject(err));
+    });
 
-    if (options.body) req.write(options.body);
+    if (options.signal) {
+      if (options.signal.aborted) {
+        onAbort();
+        return;
+      }
+      options.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    if (options.body !== undefined) req.write(options.body);
     req.end();
   });
 }
 
 /**
- * Perform a streaming HTTP request and return the raw IncomingMessage.
- * The caller is responsible for consuming the response body.
+ * Perform a streaming HTTP request and resolve with the raw IncomingMessage.
+ *
+ * Lifetime notes:
+ *  - `timeout` covers connecting / waiting for response headers (socket timeout);
+ *  - after headers arrive, callers should use `res.setTimeout(idleMs, cb)` to detect
+ *    a stalled stream, and can cancel via `options.signal` (req/res destroyed);
+ *  - `signal` remains attached after resolve and is cleaned up when the response closes,
+ *    so aborting it at any point tears down the upstream connection.
  */
 export function httpsStreamRequest(
   urlStr: string,
   options: HttpRequestOptions = {},
 ): Promise<http.IncomingMessage> {
   return new Promise((resolve, reject) => {
-    const url = new URL(urlStr);
+    let url: URL;
+    try {
+      url = new URL(urlStr);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+
     const isHttps = url.protocol === 'https:';
     const mod = isHttps ? https : http;
+    const timeoutMs = options.timeout ?? 30000;
 
     const reqOpts: https.RequestOptions = {
       hostname: url.hostname,
@@ -107,17 +289,83 @@ export function httpsStreamRequest(
       method: options.method || 'POST',
       headers: {
         ...options.headers,
-        'Content-Length': options.body ? Buffer.byteLength(options.body).toString() : undefined,
+        ...(options.body !== undefined
+          ? { 'Content-Length': Buffer.byteLength(options.body).toString() }
+          : {}),
       },
       agent: options.agent,
-      timeout: options.timeout ?? 60000,
+      timeout: timeoutMs,
     };
 
-    const req = mod.request(reqOpts, resolve);
-    req.on('error', reject);
-    req.on('timeout', () => { req.destroy(); reject(new Error('Stream request timeout')); });
+    let settled = false;
 
-    if (options.body) req.write(options.body);
+    const cleanup = (): void => {
+      options.signal?.removeEventListener('abort', onAbort);
+    };
+    // 说明：onAbort 在 req 初始化后才可能被调用（见下方 signal 注册位置），
+    // 因此闭包内引用后面声明的 const req 是安全的。
+    function onAbort(): void {
+      const err = abortErrorFrom(options.signal);
+      req.destroy(err);
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+    }
+
+    const req = mod.request(reqOpts, (res) => {
+      if (settled) {
+        res.destroy();
+        return;
+      }
+
+      if (options.signal?.aborted) {
+        const err = abortErrorFrom(options.signal);
+        settled = true;
+        cleanup();
+        res.destroy(err);
+        req.destroy(err);
+        reject(err);
+        return;
+      }
+
+      settled = true;
+      // 响应关闭后解除 abort 监听；在此之前 abort 仍可销毁底层请求/响应。
+      res.once('close', cleanup);
+      resolve(res);
+    });
+
+    req.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+      // 已 resolve 后的错误由响应流的 async iterator 抛出。
+    });
+    req.on('timeout', () => {
+      const err = new HttpTimeoutError(`Stream request timed out after ${timeoutMs}ms`);
+      req.destroy(err);
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(err);
+      }
+    });
+
+    if (options.signal) {
+      if (options.signal.aborted) {
+        const err = abortErrorFrom(options.signal);
+        settled = true;
+        reject(err);
+        req.destroy(err);
+        return;
+      }
+      options.signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    if (options.body !== undefined) req.write(options.body);
     req.end();
   });
 }

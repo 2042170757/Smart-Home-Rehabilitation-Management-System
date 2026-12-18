@@ -65,8 +65,45 @@ export interface TrackingSubmitPayload {
     pain_location: string;
     abnormal_symptoms: string[];
     mood: number;
+    /** 可选：支具佩戴信息（后端新增字段；缺省时后端按未佩戴/0 小时处理） */
+    brace_worn?: boolean;
+    brace_hours?: number;
+    brace_skin_issue?: string;
+    /** 可选：昨晚睡眠 1-5 分 */
+    sleep?: number;
   };
   notes: string;
+}
+
+/**
+ * 服务端返回的打卡历史记录。
+ * GET /api/integration/tracking/{patientId}
+ * 注意：当前服务端模型不包含支具（brace）与睡眠（sleep）字段，前端映射时使用中性默认值。
+ */
+export interface TrackingHistoryRecord {
+  id?: string;
+  patient_id?: string;
+  patient_name?: string | null;
+  tracking_date: string;
+  exercises_completed?: Array<{
+    name?: string;
+    duration?: number;
+    completed?: boolean;
+  }> | null;
+  total_duration_min?: number | null;
+  symptoms?: {
+    pain_level?: number | null;
+    pain_location?: string | null;
+    abnormal_symptoms?: string[] | null;
+    mood?: number | null;
+    brace_worn?: boolean | null;
+    brace_hours?: number | null;
+    brace_skin_issue?: string | null;
+    sleep?: number | null;
+  } | null;
+  notes?: string | null;
+  submitted_at?: string | null;
+  created_at?: string | null;
 }
 
 // ── 量表系统 ──
@@ -92,6 +129,8 @@ export interface ScaleSubmitPayload<T = unknown> {
 
 export interface ScaleSubmitResponse {
   status: string;
+  /** 服务端提交成功后返回的任务 ID，可用于本地去重/对齐 */
+  task_id?: string;
 }
 
 // ── Phase 6: 翻译后的结构化内容 ──

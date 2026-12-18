@@ -2,7 +2,11 @@
 
 import React, { useState, useMemo } from 'react';
 import { Activity, Heart, Shield, AlertTriangle, Send, Flame } from 'lucide-react';
-import { useTrackingStore } from '../store/useTrackingStore';
+import {
+  useTrackingStore,
+  toLocalDateString,
+  findTodayRecord,
+} from '../store/useTrackingStore';
 import { TrackPainStep } from './TrackPainStep';
 import { TrackExerciseStep } from './TrackExerciseStep';
 import { TrackBraceStep } from './TrackBraceStep';
@@ -17,8 +21,13 @@ const STEPS = [
 
 export const DailyTrackingForm: React.FC = () => {
   const submitDaily = useTrackingStore((s) => s.submitDaily);
-  const todayRecord = useTrackingStore((s) => s.getTodayRecord());
+  const patientId = useTrackingStore((s) => s.patientId);
+  const isLoadingHistory = useTrackingStore((s) => s.isLoadingHistory);
+  const historyError = useTrackingStore((s) => s.historyError);
+  const loadHistory = useTrackingStore((s) => s.loadHistory);
   const dailyRecords = useTrackingStore((s) => s.dailyRecords);
+  // 只订阅原始 dailyRecords，派生 todayRecord 在 useMemo 中计算（避免 selector 返回派生对象）
+  const todayRecord = useMemo(() => findTodayRecord(dailyRecords), [dailyRecords]);
 
   // P2-4: 计算连续打卡天数
   const streakDays = useMemo(() => {
@@ -46,25 +55,33 @@ export const DailyTrackingForm: React.FC = () => {
 
   const [step, setStep] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
 
   const [pain, setPain] = useState({ hasPain: false, level: 0, location: [] as string[], trigger: '', description: '' });
   const [exercise, setExercise] = useState({ completed: false, exercises: [] as string[], duration: 0, difficulty: 3, notes: '' });
   const [brace, setBrace] = useState({ worn: false, hours: 0, comfort: 3, skinIssue: '无', adjustment: '' });
   const [abnormalSymptoms, setAbnormalSymptoms] = useState<string[]>([]);
-  const [abnormalNotes, setAbnormalNotes] = useState('');
   const [mood, setMood] = useState(3);
   const [sleep, setSleep] = useState(3);
 
-  const handleSubmit = async () => {
+  const handleSubmit = () => {
+    if (!patientId) {
+      setSubmitError('尚未绑定孩子档案，请返回登录页重新绑定后再打卡。');
+      return;
+    }
+    setSubmitError('');
     setIsSubmitting(true);
-    const today = new Date().toISOString().split('T')[0];
-    submitDaily({
+    const today = toLocalDateString(new Date());
+    const ok = submitDaily({
       date: today,
       pain: { id: '', date: today, hasPain: pain.hasPain, level: pain.level, location: pain.location, trigger: pain.trigger, description: pain.description },
       exercise: { id: '', date: today, completed: exercise.completed, exercises: exercise.exercises, duration: exercise.duration, difficulty: exercise.difficulty, notes: exercise.notes },
       brace: { id: '', date: today, worn: brace.worn, hours: brace.hours, comfort: brace.comfort, skinIssue: brace.skinIssue, adjustment: brace.adjustment },
-      abnormalSymptoms, abnormalNotes, mood, sleep,
+      abnormalSymptoms, abnormalNotes: '', mood, sleep,
     });
+    if (!ok) {
+      setSubmitError('打卡提交失败，请返回登录页重新绑定后再试。');
+    }
     setIsSubmitting(false);
   };
 
@@ -99,6 +116,27 @@ export const DailyTrackingForm: React.FC = () => {
   // ── Active form ──
   return (
     <div className="bg-white rounded-2xl shadow-sm border border-slate-100 overflow-hidden">
+      {/* 历史打卡同步状态（非阻塞） */}
+      {isLoadingHistory && (
+        <div className="px-6 py-2.5 bg-slate-50 border-b border-slate-100 text-xs text-slate-500">
+          正在同步历史打卡记录...
+        </div>
+      )}
+      {historyError && (
+        <div
+          role="status"
+          className="px-6 py-2.5 bg-amber-50 border-b border-amber-100 text-xs text-amber-700 flex items-center justify-between gap-3"
+        >
+          <span>历史打卡记录暂时加载失败，不影响今日打卡。</span>
+          <button
+            type="button"
+            onClick={() => { if (patientId) void loadHistory(patientId); }}
+            className="font-bold text-amber-800 underline underline-offset-2"
+          >
+            重试
+          </button>
+        </div>
+      )}
       {/* Progress bar */}
       <div className="bg-slate-50 px-6 py-4 border-b border-slate-100">
         <div className="flex items-center justify-between mb-3">
@@ -162,6 +200,15 @@ export const DailyTrackingForm: React.FC = () => {
           )}
         </div>
       </div>
+      {submitError && (
+        <div
+          role="alert"
+          aria-live="polite"
+          className="px-6 py-3 bg-red-50 border-t border-red-100 text-xs font-medium text-red-700"
+        >
+          {submitError}
+        </div>
+      )}
     </div>
   );
 };

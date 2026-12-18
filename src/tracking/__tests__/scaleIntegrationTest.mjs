@@ -232,5 +232,7 @@ export async function runScaleIntegrationTest() {
 // ── 直接运行 ──
 
 runScaleIntegrationTest().then((passed) => {
-  process.exit(passed ? 0 : 1);
+  // 不要显式 process.exit()：Node v24 / Windows 下会在 libuv 收尾阶段触发
+  // async.c:76 Assertion failed。设置 exitCode 让事件循环自然退出即可。
+  process.exitCode = passed ? 0 : 1;
 });

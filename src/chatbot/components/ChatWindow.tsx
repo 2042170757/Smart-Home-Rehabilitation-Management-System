@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useLayoutEffect, useState } from 'react';
+import React, { useRef, useEffect, useLayoutEffect } from 'react';
 import { ChatMessage } from './ChatMessage';
 import { ChatTyping } from './ChatTyping';
 import { ChatOptions } from './ChatOptions';
@@ -30,15 +30,6 @@ export const ChatWindow: React.FC<{ headerContent?: React.ReactNode }> = ({
   const answers = useAgentStore((s) => s.answers);
   const llmAvailable = useAgentStore((s) => s.llmAvailable);
   const advanceStep = useAgentStore((s) => s.advanceStep);
-
-  const [typingStartTime, setTypingStartTime] = useState<number>(0);
-
-  // 当开始打字时记录时间
-  useEffect(() => {
-    if (isBotTyping || llmProcessing) {
-      setTypingStartTime(Date.now());
-    }
-  }, [isBotTyping, llmProcessing]);
 
   const isNearBottomRef = useRef(true);
 
@@ -161,7 +152,7 @@ export const ChatWindow: React.FC<{ headerContent?: React.ReactNode }> = ({
           <ChatMessage key={msg.id} message={msg} />
         ))}
 
-        {(isBotTyping || llmProcessing) && <ChatTyping startTime={typingStartTime} />}
+        {(isBotTyping || llmProcessing) && <ChatTyping />}
 
         {/* 规则引擎选项（LLM 不可用时） */}
         {renderAdamsManual()}

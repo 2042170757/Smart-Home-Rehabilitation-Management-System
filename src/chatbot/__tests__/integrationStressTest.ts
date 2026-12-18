@@ -488,7 +488,7 @@ describe('场景6: 边界条件压力测试', () => {
     const specialChars: Answers = {
       name: '<script>alert("xss")</script>',
       gender: '男<script>',
-      back_pain: '经常疼\"\\\'',
+      back_pain: '经常疼"\\\'',
     };
 
     const result = calculateRiskScore(specialChars);
@@ -511,8 +511,8 @@ describe('场景6: 边界条件压力测试', () => {
     expect(empty.total).toBeGreaterThanOrEqual(0);
 
     const withEmptyArrays = calculateRiskScore({
-      posture_shoulders: [] as any,
-      back_pain: {} as any,
+      posture_shoulders: [] as unknown as string,
+      back_pain: {} as unknown as string,
     });
     expect(withEmptyArrays.total).toBeDefined();
   });
@@ -557,7 +557,7 @@ describe('场景7: 并发场景模拟', () => {
         patientName: `快速用户${i}`,
         patientAge: 10 + (i % 8),
         patientGender: i % 2 === 0 ? '男' : '女',
-        phase: phases[i % phases.length] as any,
+        phase: phases[i % phases.length] as unknown as LLMContext['phase'],
         stepIndex: i % 10,
         totalSteps: 10,
         hasHistory: i % 3 === 0,

@@ -58,4 +58,11 @@ export {
 
 export type { ScaleDefinition, ScaleQuestion } from './scaleDefinitions';
 
-export { calculateSRS22Score } from './scaleCalculations';
+export { calculateSRS22Score, calculateDefinitionScore, formatScaleScore } from './scaleCalculations';
+export type {
+  ScaleDimensions,
+  ScaleScoreResult,
+  GenericScaleScoreResult,
+  ScaleScoreLike,
+  ScaleScoreDisplay,
+} from './scaleCalculations';

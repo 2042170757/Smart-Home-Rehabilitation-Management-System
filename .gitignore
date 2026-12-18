@@ -4,3 +4,13 @@ dist
 *.db
 *.sqlite
 server/data/
+
+# Python data backend
+backend/data/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local editor / agent worktrees
+.claude/worktrees/

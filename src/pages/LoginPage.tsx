@@ -2,12 +2,15 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useChatbotStore } from '../chatbot/store/useChatbotStore';
 import { useAgentStore } from '../chatbot/store/useAgentStore';
-import { ArrowRight, Search, Check, Loader2, AlertCircle } from 'lucide-react';
+import { useScaleStore } from '../chatbot/store/useScaleStore';
+import { useTrackingStore } from '../tracking/store/useTrackingStore';
+import { ArrowRight, Check, Loader2, AlertCircle } from 'lucide-react';
 import { login } from '../services/familyService';
 import { useChildContextStore } from '../context';
+import type { FamilyLoginResponse } from '../services/types';
 
 export const LoginPage: React.FC = () => {
-  // On mount, proactively clear and reset any previous session states to prevent login UI-lock bugs
+  // 回到登录页时清空上一会话的所有患者数据，避免退出/换账号后串号
   useEffect(() => {
     useChatbotStore.setState({
       patientId: '',
@@ -17,12 +20,14 @@ export const LoginPage: React.FC = () => {
     });
     useAgentStore.getState().resetAgent();
     useChildContextStore.getState().reset();
+    useTrackingStore.getState().resetPatient();
+    useScaleStore.getState().clearAll();
   }, []);
 
   const [code, setCode] = useState('');
   const [isLoadingSubject, setIsLoadingSubject] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [foundSubject, setFoundSubject] = useState<any>(null);
+  const [foundSubject, setFoundSubject] = useState<FamilyLoginResponse | null>(null);
 
   const setPatient = useChatbotStore((s) => s.setPatient);
   const navigate = useNavigate();
@@ -37,38 +42,39 @@ export const LoginPage: React.FC = () => {
     }
 
     setCode(formattedVal);
+    // 输入变化时立即作废上一次查询结果/错误（不在 effect 内同步 setState，避免级联渲染）
+    setFoundSubject(null);
+    setErrorMsg('');
+    if (formattedVal.length < 4) {
+      setIsLoadingSubject(false);
+    }
   };
 
   // Debounced lookup for family code
   useEffect(() => {
-    if (!code) {
-      setFoundSubject(null);
-      setErrorMsg('');
-      return;
-    }
+    if (code.length < 4) return;
 
-    if (code.length < 4) {
-      setFoundSubject(null);
-      setErrorMsg('');
-      return;
-    }
-
+    let cancelled = false;
     const delayDebounceFn = setTimeout(async () => {
       setIsLoadingSubject(true);
       setErrorMsg('');
       setFoundSubject(null);
       try {
         const data = await login(code);
-        setFoundSubject(data);
+        if (!cancelled) setFoundSubject(data);
       } catch (err: unknown) {
+        if (cancelled) return;
         setErrorMsg(err instanceof Error ? err.message : '查询失败');
         setFoundSubject(null);
       } finally {
-        setIsLoadingSubject(false);
+        if (!cancelled) setIsLoadingSubject(false);
       }
     }, 500);
 
-    return () => clearTimeout(delayDebounceFn);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounceFn);
+    };
   }, [code]);
 
   // Handle Login with family code

@@ -30,11 +30,12 @@ import {
 import { useChatbotStore } from '../chatbot/store/useChatbotStore';
 import { useAssessmentSummary } from './hooks/useAssessmentSummary';
 import { useScaleResultsByPatient } from './hooks/useScaleResultsByPatient';
-import { useTreatmentPlan } from './hooks/useTreatmentPlan';
+import { useTreatmentPlan, parseTranslatedPlan } from './hooks/useTreatmentPlan';
 import { useScaleStore } from '../chatbot/store/useScaleStore';
 import { AppLayout } from '../chatbot/components/AppLayout';
+import { formatScaleScore } from '../api/scaleCalculations';
 import type { ScaleResultRecord } from '../services/scaleService';
-import type { AssessmentSummary, TreatmentPlan, TranslatedPlan } from '../services/types';
+import type { AssessmentSummary, TreatmentPlan } from '../services/types';
 
 // ── Helpers ──
 
@@ -80,8 +81,10 @@ function riskLabel(level: string): string {
 }
 
 function formatDate(dateStr: string): string {
+  if (!dateStr) return '';
   try {
     const d = new Date(dateStr);
+    if (Number.isNaN(d.getTime())) return dateStr;
     return d.toLocaleDateString('zh-CN', {
       year: 'numeric',
       month: '2-digit',
@@ -105,6 +108,8 @@ const AssessmentCard: React.FC<{
   const level = assessment.risk_level;
   const borderColor = riskBorderColor(level);
   const badgeColor = riskBadgeColors(level);
+  const concerns = Array.isArray(assessment.concerns) ? assessment.concerns : [];
+  const recommendations = Array.isArray(assessment.recommendations) ? assessment.recommendations : [];
 
   return (
     <div
@@ -159,13 +164,13 @@ const AssessmentCard: React.FC<{
             )}
 
             {/* Concerns */}
-            {assessment.concerns.length > 0 && (
+            {concerns.length > 0 && (
               <div>
                 <p className="text-[10px] font-extrabold text-amber-600 mb-1.5 uppercase tracking-wider">
                   需要关注的方面
                 </p>
                 <ul className="space-y-1">
-                  {assessment.concerns.map((c, i) => (
+                  {concerns.map((c, i) => (
                     <li
                       key={i}
                       className="text-[11px] text-slate-600 flex items-start gap-1.5"
@@ -179,13 +184,13 @@ const AssessmentCard: React.FC<{
             )}
 
             {/* Recommendations */}
-            {assessment.recommendations.length > 0 && (
+            {recommendations.length > 0 && (
               <div>
                 <p className="text-[10px] font-extrabold text-emerald-600 mb-1.5 uppercase tracking-wider">
                   康复师建议
                 </p>
                 <ul className="space-y-1">
-                  {assessment.recommendations.map((r, i) => (
+                  {recommendations.map((r, i) => (
                     <li
                       key={i}
                       className="text-[11px] text-slate-600 flex items-start gap-1.5"
@@ -232,14 +237,8 @@ const ScaleResultCard: React.FC<{
   const [expanded, setExpanded] = useState(false);
   const scaleData = result.scale_data;
 
-  const scoreInfo =
-    scaleData && 'percentageScore' in scaleData && scaleData.percentageScore != null
-      ? {
-          score: scaleData.percentageScore,
-          max: scaleData.maxScore ?? 100,
-          name: scaleData.scaleName,
-        }
-      : null;
+  // 优先展示真实得分 "36/60"，进度条仍按 percentageScore；缺 totalScore 时回退 "60%"
+  const scoreDisplay = formatScaleScore(scaleData);
 
   return (
     <div className="rounded-2xl bg-white border border-slate-100 shadow-sm overflow-hidden transition-all">
@@ -268,17 +267,16 @@ const ScaleResultCard: React.FC<{
         </div>
 
         {/* Score bar */}
-        {scoreInfo && (
+        {scoreDisplay && (
           <div className="mt-2 flex items-center gap-2">
             <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
               <div
                 className="h-full bg-emerald-500 rounded-full transition-all"
-                style={{ width: `${Math.min(scoreInfo.score, 100)}%` }}
+                style={{ width: `${scoreDisplay.percent}%` }}
               />
             </div>
             <span className="text-sm font-bold text-emerald-600">
-              {scoreInfo.score}
-              {scoreInfo.max != null ? `/${scoreInfo.max}` : '分'}
+              {scoreDisplay.text}
             </span>
           </div>
         )}
@@ -377,15 +375,8 @@ const PlanCard: React.FC<{
     }
   })();
 
-  // Phase 6: Parse translated_plan_content for parent-friendly version
-  const translatedPlan = useMemo<TranslatedPlan | null>(() => {
-    if (!plan.translated_plan_content) return null;
-    try {
-      return JSON.parse(plan.translated_plan_content) as TranslatedPlan;
-    } catch {
-      return null;
-    }
-  }, [plan.translated_plan_content]);
+  // Phase 6: Parse translated_plan_content for parent-friendly version（字段归一化，缺字段不崩）
+  const translatedPlan = useMemo(() => parseTranslatedPlan(plan), [plan]);
 
   return (
     <div className="rounded-2xl bg-white border border-slate-100 shadow-sm overflow-hidden transition-all">

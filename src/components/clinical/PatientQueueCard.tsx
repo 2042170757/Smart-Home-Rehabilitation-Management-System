@@ -30,7 +30,6 @@ export const PatientQueueCard: React.FC<PatientQueueCardProps> = ({
   name,
   gender,
   age,
-  patientId,
   stage,
   concerns = [],
   riskLevel = 'low_risk',

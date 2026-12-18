@@ -2,16 +2,20 @@
  * 量表中心页面
  *
  * 显示：待填量表列表、已完成量表、量表填写入口
+ *
+ * 数据来源：
+ * - 待填：GET /api/integration/scale/pending/{patientId}
+ * - 已完成：GET /api/integration/scale/results/by-patient/{patientId}
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ClipboardList, CheckCircle, Clock, AlertCircle, FileText } from 'lucide-react';
+import { ClipboardList, CheckCircle, Clock, AlertCircle, FileText, RefreshCw } from 'lucide-react';
 import { useChatbotStore } from '../chatbot/store/useChatbotStore';
 import { useScaleStore } from '../chatbot/store/useScaleStore';
 import { ScaleForm } from '../chatbot/components/ScaleForm';
 import { AppLayout } from '../chatbot/components/AppLayout';
-import { getScaleDefinition } from '../api/scaleApi';
+import { getScaleDefinition, formatScaleScore } from '../api/scaleApi';
 import type { PendingScale } from '../api/scaleApi';
 
 type TabType = 'pending' | 'completed';
@@ -21,22 +25,44 @@ export const ScalesPage: React.FC = () => {
   const patientId = useChatbotStore((s) => s.patientId);
   const patientName = useChatbotStore((s) => s.patientName);
 
-  const pendingScales = useScaleStore((s) => s.pendingScales);
-  const completedScales = useScaleStore((s) => s.completedScales);
-  const isLoading = useScaleStore((s) => s.isLoading);
+  const storePatientId = useScaleStore((s) => s.patientId);
+  const rawPendingScales = useScaleStore((s) => s.pendingScales);
+  const rawCompletedScales = useScaleStore((s) => s.completedScales);
+  const pendingLoading = useScaleStore((s) => s.isLoading);
+  const completedLoading = useScaleStore((s) => s.isLoadingCompleted);
   const error = useScaleStore((s) => s.error);
+  const completedError = useScaleStore((s) => s.completedError);
   const fetchPendingScales = useScaleStore((s) => s.fetchPendingScales);
+  const fetchCompletedScales = useScaleStore((s) => s.fetchCompletedScales);
   const clearError = useScaleStore((s) => s.clearError);
 
   const [activeTab, setActiveTab] = useState<TabType>('pending');
   const [selectedTask, setSelectedTask] = useState<PendingScale | null>(null);
 
-  // 加载待填量表
+  // 只展示属于当前患者的缓存数据，避免切换患者时短暂显示上一个孩子的数据
+  const belongsToPatient = !!patientId && storePatientId === patientId;
+  const pendingScales = belongsToPatient ? rawPendingScales : [];
+  const completedScales = belongsToPatient ? rawCompletedScales : [];
+
+  const refreshAll = useCallback(() => {
+    if (!patientId) return;
+    void Promise.all([
+      fetchPendingScales(patientId),
+      fetchCompletedScales(patientId),
+    ]);
+  }, [patientId, fetchPendingScales, fetchCompletedScales]);
+
+  // 加载待填 + 已完成量表；store 内部会丢弃过期患者请求的结果
   useEffect(() => {
-    if (patientId) {
-      fetchPendingScales(patientId);
-    }
-  }, [patientId]);
+    if (!patientId) return;
+    const run = async () => {
+      await Promise.all([
+        fetchPendingScales(patientId),
+        fetchCompletedScales(patientId),
+      ]);
+    };
+    void run();
+  }, [patientId, fetchPendingScales, fetchCompletedScales]);
 
   // 如果正在填写某个量表 — 隐藏底部导航
   if (selectedTask) {
@@ -46,13 +72,17 @@ export const ScalesPage: React.FC = () => {
           task={selectedTask}
           onComplete={() => {
             setSelectedTask(null);
-            if (patientId) fetchPendingScales(patientId);
+            refreshAll();
           }}
           onCancel={() => setSelectedTask(null)}
         />
       </AppLayout>
     );
   }
+
+  const isLoading =
+    pendingLoading || completedLoading || (!!patientId && !belongsToPatient);
+  const displayError = error || completedError;
 
   const pendingBadge = pendingScales.length > 0 ? (
     <span className="bg-amber-100 text-amber-700 text-xs px-2.5 py-1 rounded-full font-medium">
@@ -62,20 +92,20 @@ export const ScalesPage: React.FC = () => {
 
   return (
     <AppLayout
-      title="量表中心"
+      title={patientName ? `${patientName} 的量表中心` : '量表中心'}
       backPath="/chat"
       headerRight={pendingBadge}
     >
       {/* 错误提示 */}
-      {error && (
+      {displayError && (
         <div role="alert" aria-live="polite" className="bg-red-50 border border-red-200 rounded-xl p-4 mb-4 flex items-start gap-3">
           <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
           <div className="flex-1">
-            <p className="text-sm text-red-700">{error}</p>
+            <p className="text-sm text-red-700">{displayError}</p>
             <button
               onClick={() => {
                 clearError();
-                if (patientId) fetchPendingScales(patientId);
+                refreshAll();
               }}
               className="mt-2 text-xs text-red-600 hover:text-red-800 font-medium"
             >
@@ -123,6 +153,20 @@ export const ScalesPage: React.FC = () => {
             >
               <CheckCircle className="w-4 h-4" />
               已完成
+              {completedScales.length > 0 && (
+                <span className="bg-emerald-500 text-white text-[10px] px-1.5 py-0.5 rounded-full">
+                  {completedScales.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={refreshAll}
+              className="ml-auto flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-500 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors"
+              title="刷新量表列表"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              刷新
             </button>
           </div>
 
@@ -199,6 +243,9 @@ export const ScalesPage: React.FC = () => {
                 <div className="space-y-3">
                   {completedScales.map((scale) => {
                     const def = getScaleDefinition(scale.scale_id);
+                    // 统一展示 "36/60"（真实得分/满分）；缺 totalScore 时回退 "60%"，不再写 "60分"
+                    const scoreDisplay = formatScaleScore(scale.scale_data);
+                    const submittedAt = scale.submitted_at || scale.created_at;
                     return (
                       <div
                         key={scale.task_id}
@@ -207,28 +254,28 @@ export const ScalesPage: React.FC = () => {
                         <div className="flex items-center gap-2 mb-2">
                           <CheckCircle className="w-5 h-5 text-emerald-500" />
                           <h3 className="font-semibold text-slate-800">
-                            {def?.name || scale.scale_id}
+                            {def?.name || scale.scale_data?.scaleName || scale.scale_id}
                           </h3>
                           <span className="bg-emerald-100 text-emerald-700 text-[10px] px-2 py-0.5 rounded-full">
                             已完成
                           </span>
                         </div>
-                        {scale.scale_data && 'percentageScore' in scale.scale_data && (
+                        {scoreDisplay && (
                           <div className="mt-2 flex items-center gap-2">
                             <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
                               <div
                                 className="h-full bg-emerald-500 rounded-full"
-                                style={{ width: `${scale.scale_data.percentageScore}%` }}
+                                style={{ width: `${scoreDisplay.percent}%` }}
                               />
                             </div>
                             <span className="text-sm font-medium text-emerald-600">
-                              {scale.scale_data.percentageScore}分
+                              {scoreDisplay.text}
                             </span>
                           </div>
                         )}
-                        {scale.submitted_at && (
+                        {submittedAt && (
                           <p className="text-xs text-slate-400 mt-2">
-                            提交时间: {new Date(scale.submitted_at).toLocaleString('zh-CN')}
+                            提交时间: {new Date(submittedAt).toLocaleString('zh-CN')}
                           </p>
                         )}
                       </div>

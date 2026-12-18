@@ -246,10 +246,11 @@ export async function runScaleIntegrationTest(): Promise<boolean> {
 
 if (typeof window === 'undefined') {
   // Node.js 环境
-  const p = (globalThis as any).process;
-  if (p && typeof p.exit === 'function') {
+  // 不用显式 process.exit()：Node v24 / Windows 下可能触发 libuv 断言（见 .mjs 同款修复）
+  const p = (globalThis as { process?: { exitCode?: number } }).process;
+  if (p) {
     runScaleIntegrationTest().then((passed) => {
-      p.exit(passed ? 0 : 1);
+      p.exitCode = passed ? 0 : 1;
     });
   }
 }

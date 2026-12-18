@@ -18,7 +18,6 @@ export interface XiaozhuAdviceProps {
 }
 
 export const XiaozhuAdvice: React.FC<XiaozhuAdviceProps> = ({
-  childName = '孩子',
   advice,
   tips,
   loading = false,

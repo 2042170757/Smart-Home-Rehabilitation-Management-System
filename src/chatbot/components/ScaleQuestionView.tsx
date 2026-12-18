@@ -26,6 +26,7 @@ export const ScaleQuestionView: React.FC<Props> = ({
   questionsCount,
   progressPercent,
   question,
+  selectedScore,
   answeredCurrent,
   isLastQuestion,
   meta,

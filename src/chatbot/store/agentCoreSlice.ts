@@ -4,13 +4,13 @@
  * 职责：初始化患者、对话步骤推进、分支选择、消息管理、风险评分
  */
 import { nanoid } from 'nanoid';
-import type { ChatMessage } from '../types';
+import type { Answers, ChatMessage } from '../types';
 import type { BranchId } from '../constants/branches';
 import { BRANCH_FLOWS, MAIN_MENU_STEP } from '../constants/branches';
 import { calculateRiskScore } from '../utils/riskCalculator';
 import { getFollowupReminders } from '../utils/followupStorage';
 import { getPatientHistory } from '../utils/agentChatService';
-import type { AgentState, AgentToolId } from './agentTypes';
+import type { AgentState } from './agentTypes';
 import { BOT_TYPING_DELAYS } from './agentTypes';
 import { mapPendingScalesToContext, useChildContextStore } from '../../context';
 import { getPending as getPendingScales } from '../../services/scaleService';
@@ -47,7 +47,10 @@ export interface AgentCoreSlice {
   ) => void;
   resetAgent: () => void;
   selectBranch: (branch: BranchId) => Promise<void>;
-  advanceStep: (answer?: string | number) => Promise<void>;
+  advanceStep: (
+    answer?: string | number,
+    options?: { skipUserEcho?: boolean },
+  ) => Promise<void>;
   setAnswer: (key: string, value: string | number | boolean) => void;
   addMessage: (role: 'bot' | 'user', text: string, imageUrl?: string) => void;
   setBotTyping: (v: boolean) => void;
@@ -59,6 +62,9 @@ export function createAgentCoreSlice(
   set: (partial: Partial<AgentState> | ((s: AgentState) => Partial<AgentState>)) => void,
   get: () => AgentState,
 ): AgentCoreSlice {
+  // 患者初始化序号：切换患者/退出登录时自增，使旧患者仍在途的异步初始化结果失效
+  let initSequence = 0;
+
   return {
     // ── 初始状态 ──
     branch: 'main',
@@ -96,9 +102,12 @@ export function createAgentCoreSlice(
       // If already initialized with same patient (rehydrated from localStorage), skip re-init
       if (current.patientId === id && current.messages.length > 0) {
         get().checkDueReminders();
-        get().checkLLMStatus();
+        void get().checkLLMStatus();
         return;
       }
+
+      const seq = ++initSequence;
+      const isCurrent = () => get().patientId === id && seq === initSequence;
 
       const reminders = getFollowupReminders();
       const hasDueReminder = !!reminders[id] && new Date(reminders[id].nextCheckDate) <= new Date();
@@ -140,14 +149,13 @@ export function createAgentCoreSlice(
       });
 
       // Load patient history from backend (non-blocking)
-      let hasHistory = false;
-      let lastAssessmentSummary: string | null = null;
       try {
         const historyItems = await getPatientHistory(name);
-        hasHistory = historyItems.length > 0;
-        if (hasHistory && historyItems[0]?.summary) {
-          lastAssessmentSummary = historyItems[0].summary;
-        }
+        // 初始化期间患者已切换/退出登录 → 丢弃旧患者结果，避免串号
+        if (!isCurrent()) return;
+        const hasHistory = historyItems.length > 0;
+        const lastAssessmentSummary =
+          hasHistory && historyItems[0]?.summary ? historyItems[0].summary : null;
         set({ hasHistory, lastAssessmentSummary });
       } catch {
         // history fetch failed — continue without history
@@ -158,6 +166,7 @@ export function createAgentCoreSlice(
       let pendingScaleTasks: ReturnType<typeof mapPendingScalesToContext> = [];
       try {
         const scales = await getPendingScales(id);
+        if (!isCurrent()) return;
         if (scales && scales.length > 0) {
           pendingScaleTasks = mapPendingScalesToContext(scales);
           const latestScale = scales[0];
@@ -174,12 +183,18 @@ export function createAgentCoreSlice(
           };
         }
       } catch (err) {
-        console.error('[initWithPatient] Failed to fetch pending scales:', err);
+        if (isCurrent()) {
+          console.error('[initWithPatient] Failed to fetch pending scales:', err);
+        }
+        return;
       }
+      if (!isCurrent()) return;
       useChildContextStore.getState().setPendingScales(pendingScaleTasks);
 
       // Send welcome after delay
       setTimeout(() => {
+        // 延迟期间患者已切换/退出登录 → 不再写入欢迎消息
+        if (!isCurrent()) return;
         const state = get();
         const welcomeTexts = buildWelcomeMessageCompat(name, state.hasHistory, state.hasDueReminder);
         const initialMessages: ChatMessage[] = welcomeTexts.map((text) => ({
@@ -201,6 +216,7 @@ export function createAgentCoreSlice(
     },
 
     resetAgent: () => {
+      initSequence += 1;
       set({
         branch: 'main',
         stepIndex: 0,
@@ -213,7 +229,11 @@ export function createAgentCoreSlice(
         toolResults: {},
         riskResult: null,
         hasHistory: false,
+        hasDueReminder: false,
         lastAssessmentSummary: null,
+        patientId: null,
+        patientName: '',
+        patientAge: null,
         patientSex: null,
         patientSessionId: null,
         llmAvailable: false,
@@ -249,11 +269,14 @@ export function createAgentCoreSlice(
     },
 
     // ── Advance step ──
-    advanceStep: async (answer) => {
+    advanceStep: async (answer, options) => {
       const state = get();
       const flow = BRANCH_FLOWS[state.branch];
       const currentStep = flow?.[state.stepIndex];
       if (!currentStep) return;
+      // 防重入：机器人正在输出/步骤推进期间忽略重复输入，避免跳步与重复消息
+      if (state.isBotTyping) return;
+      set({ isBotTyping: true });
 
       // Record answer
       if (answer !== undefined && answer !== null && currentStep.questionKey) {
@@ -263,7 +286,7 @@ export function createAgentCoreSlice(
       }
 
       // Add user message
-      if (currentStep.type !== 'bot_message' && currentStep.type !== 'auto') {
+      if (!options?.skipUserEcho && currentStep.type !== 'bot_message' && currentStep.type !== 'auto') {
         const option = currentStep.options?.find((o) => o.value === answer);
         const userText = option?.label ?? String(answer ?? '');
         set((s) => ({

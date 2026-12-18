@@ -6,7 +6,7 @@
  */
 
 import React from 'react';
-import { CheckCircle2, Clock, ArrowRight } from 'lucide-react';
+import { Clock, ArrowRight } from 'lucide-react';
 import { Chip } from '../ui/Chip';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';

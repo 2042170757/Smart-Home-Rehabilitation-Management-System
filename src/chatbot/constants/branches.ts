@@ -10,7 +10,6 @@
  *   followup  → 复查提醒（localStorage）
  */
 import type { FlowStep, ChoiceOption } from '../types';
-import { QUESTIONS, OPTIONS } from './questions';
 
 // ── 分支 ID ──
 export type BranchId = 'main' | 'report' | 'rehab' | 'followup';

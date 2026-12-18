@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useChatbotStore } from '../../chatbot/store/useChatbotStore';
 import { useAgentStore } from '../../chatbot/store/useAgentStore';
-import { useTrackingStore } from '../../tracking/store/useTrackingStore';
+import { useTrackingStore, computeWeekCompletion } from '../../tracking/store/useTrackingStore';
 import { useScaleStore } from '../../chatbot/store/useScaleStore';
 import { useAssessmentSummary } from './useAssessmentSummary';
 import { useTreatmentPlan } from './useTreatmentPlan';
@@ -55,8 +55,6 @@ export function useChatPageData() {
   const patientAge = (answers.age as number) || null;
 
   // ── Agent 状态 ──
-  const sendFreeTextStream = useAgentStore((s) => s.sendFreeTextStream);
-  const advanceStep = useAgentStore((s) => s.advanceStep);
   const llmAvailable = useAgentStore((s) => s.llmAvailable);
   const llmProcessing = useAgentStore((s) => s.llmProcessing);
   const riskResult = useAgentStore((s) => s.riskResult);
@@ -90,10 +88,9 @@ export function useChatPageData() {
 
   // ── 本周打卡（从 tracking store 获取，useMemo 避免 selector 新引用重渲染） ──
   const dailyRecords = useTrackingStore((s) => s.dailyRecords);
-  const getWeekCompletion = useTrackingStore((s) => s.getWeekCompletion);
   const weeklyDays = useMemo(
-    () => getWeekCompletion(),
-    [dailyRecords, getWeekCompletion],
+    () => computeWeekCompletion(dailyRecords, patientId),
+    [dailyRecords, patientId],
   );
 
   // ── 评估结果数据（优先使用康复师推送的评估摘要） ──
@@ -145,79 +142,83 @@ export function useChatPageData() {
   const [adviceLoading, setAdviceLoading] = useState(false);
   const [adviceText, setAdviceText] = useState<string | null>(null);
   const [adviceTips, setAdviceTips] = useState<string[] | null>(null);
-
-  // 用 riskKey 稳定化 riskResult 引用变化
-  const riskKey = useMemo(
-    () => (riskResult ? `${riskResult.level}-${riskResult.levelLabel}` : 'no-result'),
-    [riskResult],
-  );
+  const advicePatientRef = useRef<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
 
-  const fetchAdvice = useCallback(async () => {
-    if (!llmAvailable) return;
+  // ChildContext 是每日建议提示词的唯一数据源；随评估/处方/进度同步变化时重新生成
+  const childContext = useChildContextStore((s) => s.context);
 
-    // 取消上一次未完成的请求
+  // 触发 advice 生成（LLM 不可用时不请求，展示本地 fallback 文案）
+  useEffect(() => {
+    if (!llmAvailable || !patientId) return;
+
+    // 取消上一次未完成的请求；只允许最新一次请求更新 loading/结果
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
 
-    setAdviceLoading(true);
+    const run = async () => {
+      // 切换患者后先清掉上一位孩子的建议，避免短暂串号
+      if (advicePatientRef.current !== patientId) {
+        advicePatientRef.current = patientId;
+        setAdviceText(null);
+        setAdviceTips(null);
+      }
+      setAdviceLoading(true);
 
-    try {
-      const { snapshot, systemPrompt } = assembleDailyAdviceContext(
-        useChildContextStore.getState().context,
-      );
+      try {
+        const { snapshot, systemPrompt } = assembleDailyAdviceContext(childContext);
 
-      const resp = await fetch('/api/chatbot/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: [{ role: 'user', content: '请给我今天的个性化建议' }],
-          patientContext: {
-            name: snapshot.identity.displayName,
-            age: snapshot.identity.age,
-            hasHistory: false,
-            hasDueReminder: false,
-            riskLevel: snapshot.clinical.assessment?.riskLevel ?? null,
-            lastAssessmentSummary: snapshot.clinical.assessment?.summaryText ?? null,
-          },
-          systemPrompt,
-        }),
-        signal: controller.signal,
-      });
+        const resp = await fetch('/api/chatbot/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            messages: [{ role: 'user', content: '请给我今天的个性化建议' }],
+            patientContext: {
+              name: snapshot.identity.displayName,
+              age: snapshot.identity.age,
+              hasHistory: false,
+              hasDueReminder: false,
+              riskLevel: snapshot.clinical.assessment?.riskLevel ?? null,
+              lastAssessmentSummary: snapshot.clinical.assessment?.summaryText ?? null,
+            },
+            systemPrompt,
+          }),
+          signal: controller.signal,
+        });
 
-      if (!resp.ok) return;
+        if (!resp.ok) return;
 
-      const data = await resp.json();
-      const content: string = data.content || '';
-      if (!content) return;
+        const data = await resp.json();
+        const content: string = typeof data?.content === 'string' ? data.content : '';
+        if (!content || controller.signal.aborted) return;
 
-      const parsed = parseAdviceResponse(content);
-      setAdviceText(parsed.advice);
-      if (parsed.tips.length > 0) setAdviceTips(parsed.tips);
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      console.warn('[Advice] LLM advice fetch failed:', err);
-      // 静默回退到硬编码 fallback
-    } finally {
-      if (!controller.signal.aborted) {
+        const parsed = parseAdviceResponse(content);
+        setAdviceText(parsed.advice);
+        if (parsed.tips.length > 0) setAdviceTips(parsed.tips);
+      } catch (err: unknown) {
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+        console.warn('[Advice] LLM advice fetch failed:', err);
+        // 静默回退到硬编码 fallback
+      } finally {
+        if (abortRef.current === controller) {
+          setAdviceLoading(false);
+        }
+      }
+    };
+    void run();
+
+    // 组件卸载 / 依赖变化时取消请求
+    return () => {
+      controller.abort();
+      if (abortRef.current === controller) {
         setAdviceLoading(false);
       }
-    }
-  }, [llmAvailable, patientName, patientAge, answers.gender, riskKey, finalScreeningData.isEmpty, finalScreeningData.concerns, riskResult, latestPlan?.plan_id]);
-
-  // 触发 advice 生成
-  useEffect(() => {
-    fetchAdvice();
-  }, [fetchAdvice]);
-
-  // 组件卸载时取消请求
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
     };
-  }, []);
+  }, [llmAvailable, patientId, childContext]);
 
   // 派生最终展示值（LLM 成功 → 用 LLM；失败/未加载 → fallback）
   const displayAdvice = useMemo(
@@ -257,10 +258,16 @@ export function useChatPageData() {
   // ── 回调 ──
   const handleQuickQuestion = useCallback(
     (question: string) => {
-      if (llmAvailable) sendFreeTextStream(question);
-      else advanceStep(question);
+      // 读取最新状态并防重入：思考/打字中忽略快捷问题点击，避免重复消息
+      const agent = useAgentStore.getState();
+      if (agent.llmProcessing || agent.isBotTyping) return;
+      if (agent.llmAvailable) {
+        void agent.sendFreeTextStream(question);
+      } else {
+        void agent.advanceStep(question);
+      }
     },
-    [sendFreeTextStream, advanceStep, llmAvailable],
+    [],
   );
 
   return {
@@ -269,7 +276,6 @@ export function useChatPageData() {
     patientAge,
     answers,
     // Agent
-    llmAvailable,
     llmProcessing,
     messages,
     // 量表

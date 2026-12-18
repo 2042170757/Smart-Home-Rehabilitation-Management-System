@@ -75,7 +75,10 @@ export interface AgentState {
 
   // Actions — Conversation
   selectBranch: (branch: BranchId) => Promise<void>;
-  advanceStep: (answer?: string | number) => Promise<void>;
+  advanceStep: (
+    answer?: string | number,
+    options?: { skipUserEcho?: boolean },
+  ) => Promise<void>;
   setAnswer: (key: string, value: string | number | boolean) => void;
   addMessage: (role: 'bot' | 'user', text: string, imageUrl?: string) => void;
   setBotTyping: (v: boolean) => void;

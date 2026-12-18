@@ -7,7 +7,7 @@
 
 import { useCallback } from 'react';
 import { useChildContextStore } from './ChildContextStore';
-import type { ChildContext, RehabStage } from '../model/types';
+import type { RehabStage } from '../model/types';
 import {
   mapAssessmentSummaryToContext,
   mapTreatmentPlanToContext,

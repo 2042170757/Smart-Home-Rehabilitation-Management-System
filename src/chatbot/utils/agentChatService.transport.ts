@@ -11,6 +11,8 @@ const API_BASE = import.meta.env.VITE_API_BASE ?? '';
 const WS_BASE = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
 const API_TIMEOUT = 30000;
 const HEALTH_TIMEOUT = 5000;
+/** 连接建立后若长时间没有收到任何帧（token/done/error），视为流卡死并走降级 */
+const STREAM_IDLE_TIMEOUT = 30000;
 
 // ── Failure tracking ──
 
@@ -23,15 +25,18 @@ export function shouldFallback(): boolean { return consecutiveFailures >= MAX_CO
 // ── Health check ──
 
 export async function checkLLMAvailable(): Promise<boolean> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), HEALTH_TIMEOUT);
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), HEALTH_TIMEOUT);
     const response = await fetch(`${API_BASE}/api/chatbot/health`, { method: 'GET', signal: controller.signal });
-    clearTimeout(timeoutId);
     if (!response.ok) return false;
     const data = await response.json();
     return data.llm === true;
-  } catch { return false; }
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 // ── Helper ──
@@ -45,44 +50,142 @@ function fetchWithTimeout(url: string, init?: RequestInit, timeout = API_TIMEOUT
 // ── WebSocket streaming ──
 
 export function sendChatMessageStream(req: ChatRequest, callbacks: StreamCallbacks): { close: () => void } {
-  const ws = new WebSocket(`${WS_BASE}/api/chatbot/ws/chat`);
-  let closed = false;
+  let ws: WebSocket | null = null;
+  /** finished=true 表示 onDone/onError 已经回调过（或调用方主动取消），后续任何事件都不再回调 */
+  let finished = false;
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
-  const close = () => {
-    if (!closed) {
-      closed = true;
-      if (timeoutId) clearTimeout(timeoutId);
-      ws.close();
+  const clearTimer = () => {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
     }
   };
 
-  timeoutId = setTimeout(() => {
-    if (!closed) { closed = true; callbacks.onError('连接超时，请检查网络或稍后重试'); ws.close(); }
-  }, 10000);
+  /** 安全关闭底层连接（不触发回调） */
+  const closeSocket = () => {
+    clearTimer();
+    const socket = ws;
+    ws = null;
+    if (socket) {
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onerror = null;
+      socket.onclose = null;
+      try {
+        socket.close();
+      } catch {
+        // ignore close failures
+      }
+    }
+  };
+
+  /** 主动取消：不回调 onError，并保证后续事件被忽略 */
+  const close = () => {
+    if (finished) return;
+    finished = true;
+    closeSocket();
+  };
+
+  /** 失败：保证 onError 恰好回调一次，并关闭连接 */
+  const fail = (message: string, countFailure = true) => {
+    if (finished) return;
+    finished = true;
+    if (countFailure) consecutiveFailures++;
+    closeSocket();
+    try {
+      callbacks.onError(message);
+    } catch (err) {
+      console.error('[AgentChat] onError callback threw:', err);
+    }
+  };
+
+  /** 成功：保证 onDone 恰好回调一次，并关闭连接 */
+  const succeed = (result: ChatResponse) => {
+    if (finished) return;
+    finished = true;
+    resetFailureCount();
+    closeSocket();
+    try {
+      callbacks.onDone(result);
+    } catch (err) {
+      console.error('[AgentChat] onDone callback threw:', err);
+    }
+  };
+
+  /** 刷新空闲计时器：无论是等待首 token 还是流式中途，长时间无数据都判定为卡死 */
+  const armTimer = (delay: number, message: string) => {
+    clearTimer();
+    timeoutId = setTimeout(() => {
+      if (!finished) fail(message);
+    }, delay);
+  };
+
+  try {
+    ws = new WebSocket(`${WS_BASE}/api/chatbot/ws/chat`);
+  } catch {
+    fail('无法建立对话连接，请稍后重试');
+    return { close };
+  }
+
+  armTimer(10000, '连接超时，请检查网络或稍后重试');
 
   ws.onopen = () => {
-    if (timeoutId) clearTimeout(timeoutId);
-    ws.send(JSON.stringify({
-      messages: req.messages, patientContext: req.patientContext,
-      availableTools: req.availableTools || [], systemPrompt: req.systemPrompt,
-    }));
+    if (finished || !ws) return;
+    // 连接已建立：开始等待模型输出；每收到一帧都会重置该空闲计时器
+    armTimer(STREAM_IDLE_TIMEOUT, '小柱思考超时，请稍后重试');
+    try {
+      ws.send(JSON.stringify({
+        messages: req.messages, patientContext: req.patientContext,
+        availableTools: req.availableTools || [], systemPrompt: req.systemPrompt,
+      }));
+    } catch {
+      fail('消息发送失败，请稍后重试');
+    }
   };
 
   ws.onmessage = (event) => {
-    if (closed) return;
+    if (finished || !ws) return;
+    let data: { type?: string; content?: string; result?: ChatResponse };
     try {
-      const data = JSON.parse(event.data);
-      switch (data.type) {
-        case 'token': callbacks.onToken(data.content); break;
-        case 'done': resetFailureCount(); callbacks.onDone(data.result as ChatResponse); close(); break;
-        case 'error': consecutiveFailures++; callbacks.onError(data.content); close(); break;
+      data = JSON.parse(event.data);
+    } catch {
+      fail('对话响应解析失败，请稍后重试');
+      return;
+    }
+    if (!data || typeof data !== 'object') return;
+
+    // 收到任何合法帧都说明连接仍然活跃
+    if (data.type === 'token') {
+      armTimer(STREAM_IDLE_TIMEOUT, '小柱思考超时，请稍后重试');
+      try {
+        callbacks.onToken(data.content ?? '');
+      } catch (err) {
+        console.error('[AgentChat] onToken callback threw:', err);
       }
-    } catch { /* ignore parse errors */ }
+      return;
+    }
+    if (data.type === 'done') {
+      if (!data.result || typeof data.result.content !== 'string') {
+        fail('对话响应格式异常，请稍后重试');
+        return;
+      }
+      succeed(data.result);
+      return;
+    }
+    if (data.type === 'error') {
+      fail(data.content || 'AI 服务暂时不可用');
+    }
   };
 
-  ws.onerror = () => { consecutiveFailures++; if (!closed) { callbacks.onError('WebSocket connection failed'); close(); } };
-  ws.onclose = () => { closed = true; };
+  ws.onerror = () => {
+    fail('WebSocket connection failed');
+  };
+
+  ws.onclose = () => {
+    // 服务端/网络异常断开但未收到 done/error → 必须结束等待态，否则 llmProcessing 会永久卡住
+    fail('连接已断开，请稍后重试');
+  };
 
   return { close };
 }

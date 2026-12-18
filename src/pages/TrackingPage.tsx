@@ -5,12 +5,12 @@
  * 训练处方由康复师推送，家长端执行打卡。
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ClipboardList, Calendar, TrendingUp, Dumbbell, Loader2, User } from 'lucide-react';
 import { TrackingDashboard } from '../tracking/components/TrackingDashboard';
 import { DailyTrackingForm } from '../tracking/components/DailyTrackingForm';
 import { TranslatedPlanView } from '../components/assistant/TranslatedPlanView';
-import { useTrackingStore } from '../tracking/store/useTrackingStore';
+import { useTrackingStore, findTodayRecord } from '../tracking/store/useTrackingStore';
 import { useChatbotStore } from '../chatbot/store/useChatbotStore';
 import { AppLayout } from '../chatbot/components/AppLayout';
 import { useTreatmentPlan } from './hooks/useTreatmentPlan';
@@ -21,6 +21,7 @@ type TabType = 'prescription' | 'daily' | 'dashboard';
 const TreatmentPrescription: React.FC = () => {
   const patientId = useChatbotStore((s) => s.patientId);
   const { latestPlan, translatedPlan, loading } = useTreatmentPlan(patientId);
+  const rawPlanContent = latestPlan?.plan_content || '';
 
   if (loading) {
     return (
@@ -80,7 +81,7 @@ const TreatmentPrescription: React.FC = () => {
           <div
             className="prose prose-sm max-w-none text-[var(--text-primary)] text-sm leading-relaxed whitespace-pre-wrap"
             dangerouslySetInnerHTML={{
-              __html: latestPlan.plan_content
+              __html: rawPlanContent
                 .replace(/^### (.+)$/gm, '<h3 class="text-base font-extrabold mt-4 mb-2 text-[var(--text-primary)]">$1</h3>')
                 .replace(/^## (.+)$/gm, '<h2 class="text-lg font-extrabold mt-5 mb-3 text-[var(--text-primary)]">$1</h2>')
                 .replace(/^# (.+)$/gm, '<h1 class="text-xl font-extrabold mt-6 mb-3 text-[var(--text-primary)]">$1</h1>')
@@ -107,7 +108,9 @@ const TreatmentPrescription: React.FC = () => {
 
 export const TrackingPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabType>('prescription');
-  const todayRecord = useTrackingStore((s) => s.getTodayRecord());
+  // 只订阅原始 dailyRecords，派生 todayRecord 在 useMemo 中计算（避免 selector 返回派生对象）
+  const dailyRecords = useTrackingStore((s) => s.dailyRecords);
+  const todayRecord = useMemo(() => findTodayRecord(dailyRecords), [dailyRecords]);
 
   const tabs = [
     { id: 'prescription' as TabType, label: '训练处方', icon: ClipboardList },

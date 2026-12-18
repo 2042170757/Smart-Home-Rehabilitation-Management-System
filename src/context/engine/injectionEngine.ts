@@ -15,6 +15,8 @@ import type { ChildContext } from '../model/types';
  * 构建 system prompt（≤300 token）
  */
 export function buildSystemPrompt(ctx: ChildContext, intent: string): string {
+  // 预留意图参数（当前阶段仅按 stage 注入；保持调用签名兼容）
+  void intent;
   const stage = ctx.stage || 'unbound';
   const name = ctx.identity?.patientName || '孩子';
 

@@ -4,7 +4,7 @@
  * GET /api/integration/assessment/summary/{patientId}
  */
 
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { getLatest } from '../../services/assessmentService';
 import { isAbortError } from '../../services/apiClient';
 import type { AssessmentSummary, TranslatedAssessment } from '../../services/types';
@@ -30,48 +30,70 @@ interface UseAssessmentSummaryResult {
   refetch: () => void;
 }
 
+interface AssessmentState {
+  patientId: string | null;
+  assessment: AssessmentSummary | null;
+  loading: boolean;
+  error: string | null;
+}
+
 export function useAssessmentSummary(patientId: string | null): UseAssessmentSummaryResult {
-  const [assessment, setAssessment] = useState<AssessmentSummary | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const [state, setState] = useState<AssessmentState>({
+    patientId: null,
+    assessment: null,
+    loading: false,
+    error: null,
+  });
+  const [reloadToken, setReloadToken] = useState(0);
 
-  const fetchAssessment = useCallback(async () => {
-    if (!patientId) {
-      setAssessment(null);
-      return;
-    }
-
-    abortRef.current?.abort();
+  useEffect(() => {
+    let cancelled = false;
     const controller = new AbortController();
-    abortRef.current = controller;
 
-    setLoading(true);
-    setError(null);
-
-    try {
-      const data = await getLatest(patientId, controller.signal);
-      setAssessment(data);
-    } catch (err: unknown) {
-      if (isAbortError(err)) return;
-      console.warn('[useAssessmentSummary] Fetch failed:', err);
-      setError(err instanceof Error ? err.message : '加载失败');
-    } finally {
-      if (!controller.signal.aborted) {
-        setLoading(false);
+    const run = async () => {
+      if (!patientId) {
+        setState({ patientId: null, assessment: null, loading: false, error: null });
+        return;
       }
-    }
-  }, [patientId]);
 
-  useEffect(() => {
-    fetchAssessment();
-  }, [fetchAssessment]);
+      // 切换患者时先丢弃旧患者摘要，避免短暂显示上一个孩子的数据
+      setState((prev) => ({
+        patientId,
+        assessment: prev.patientId === patientId ? prev.assessment : null,
+        loading: true,
+        error: null,
+      }));
 
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
+      try {
+        const data = await getLatest(patientId, controller.signal);
+        if (cancelled) return;
+        setState({ patientId, assessment: data, loading: false, error: null });
+      } catch (err: unknown) {
+        if (cancelled || isAbortError(err)) return;
+        console.warn('[useAssessmentSummary] Fetch failed:', err);
+        setState((prev) => ({
+          patientId,
+          assessment: prev.patientId === patientId ? prev.assessment : null,
+          loading: false,
+          error: err instanceof Error ? err.message : '加载失败',
+        }));
+      }
     };
-  }, []);
+
+    void run();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [patientId, reloadToken]);
+
+  const refetch = useCallback(() => setReloadToken((token) => token + 1), []);
+
+  // 仅暴露属于当前患者的结果；患者刚切换、请求尚未返回时视为 loading
+  const isCurrent = state.patientId === patientId;
+  const assessment = isCurrent ? state.assessment : null;
+  const loading = isCurrent ? state.loading : !!patientId;
+  const error = isCurrent ? state.error : null;
 
   const translatedAssessment = useMemo(
     () => (assessment ? parseTranslatedAssessment(assessment) : null),
@@ -83,6 +105,6 @@ export function useAssessmentSummary(patientId: string | null): UseAssessmentSum
     translatedAssessment,
     loading,
     error,
-    refetch: fetchAssessment,
+    refetch,
   };
 }

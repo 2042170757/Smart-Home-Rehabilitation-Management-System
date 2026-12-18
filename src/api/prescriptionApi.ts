@@ -21,12 +21,14 @@ export interface PrescriptionFeedback {
 }
 
 /** 获取患者的所有处方 */
-export async function getPatientPrescriptions(patientId: string): Promise<{
+export async function getPatientPrescriptions(patientId: string, signal?: AbortSignal): Promise<{
   patient_id: string;
   prescriptions: Prescription[];
   total: number;
 }> {
-  const res = await fetch(`${API_BASE}/patient/${encodeURIComponent(patientId)}/prescriptions`);
+  const res = await fetch(`${API_BASE}/patient/${encodeURIComponent(patientId)}/prescriptions`, {
+    signal,
+  });
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
   return res.json();
 }

@@ -20,7 +20,6 @@ export interface TodayActionsProps {
 }
 
 export const TodayActions: React.FC<TodayActionsProps> = ({
-  childName = '孩子',
   treatmentPlan,
   translatedPlan,
   onViewTraining,

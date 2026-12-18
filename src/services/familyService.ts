@@ -18,8 +18,8 @@ export async function login(familyCode: string): Promise<FamilyLoginResponse> {
     });
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) {
-      throw new Error('未找到该家庭码对应的档案，请核对后重试');
+      throw new Error('未找到该家庭码对应的档案，请核对后重试', { cause: err });
     }
-    throw new Error('网络异常或服务器未响应，请重试');
+    throw new Error('网络异常或服务器未响应，请重试', { cause: err });
   }
 }

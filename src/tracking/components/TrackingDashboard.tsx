@@ -4,10 +4,15 @@
  * 显示：今日状态、趋势图表、预警列表、快速入口
  */
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Activity, Heart, Shield, AlertTriangle, TrendingUp, Calendar, CheckCircle } from 'lucide-react';
-import { useTrackingStore } from '../store/useTrackingStore';
+import {
+  useTrackingStore,
+  computeTrackingSummary,
+  selectAlerts,
+  findTodayRecord,
+} from '../store/useTrackingStore';
 
 interface TrackingDashboardProps {
   onGoToDaily?: () => void;
@@ -15,10 +20,21 @@ interface TrackingDashboardProps {
 
 export const TrackingDashboard: React.FC<TrackingDashboardProps> = ({ onGoToDaily }) => {
   const navigate = useNavigate();
-  const summary = useTrackingStore((s) => s.getSummary(7));
-  const alerts = useTrackingStore((s) => s.getAlerts(true));
-  const todayRecord = useTrackingStore((s) => s.getTodayRecord());
+  // Zustand v5 的 selector 快照必须引用稳定：
+  // 只订阅原始 state（数组/字符串引用稳定），派生 summary/alerts/todayRecord 在 useMemo 中计算。
+  // 切勿写 useTrackingStore((s) => s.getSummary(7)) / s.getAlerts(true)：每次返回新对象/新数组，
+  // 会触发 "The result of getSnapshot should be cached" → "Maximum update depth exceeded"。
+  const patientId = useTrackingStore((s) => s.patientId);
   const patientName = useTrackingStore((s) => s.patientName);
+  const dailyRecords = useTrackingStore((s) => s.dailyRecords);
+  const rawAlerts = useTrackingStore((s) => s.alerts);
+
+  const summary = useMemo(
+    () => computeTrackingSummary({ patientId, patientName, dailyRecords, alerts: rawAlerts }, 7),
+    [patientId, patientName, dailyRecords, rawAlerts],
+  );
+  const alerts = useMemo(() => selectAlerts(rawAlerts, true), [rawAlerts]);
+  const todayRecord = useMemo(() => findTodayRecord(dailyRecords), [dailyRecords]);
 
   // 计算今日状态
   const todayStatus = todayRecord
@@ -103,25 +119,33 @@ export const TrackingDashboard: React.FC<TrackingDashboardProps> = ({ onGoToDail
             <span className="text-xs text-slate-400">0-10</span>
           </div>
           <div className="flex items-end gap-1 h-24">
-            {summary.painTrend.levels.map((level, i) => (
-              <div key={i} className="flex-1 flex flex-col items-center gap-1">
-                <div
-                  className={`w-full rounded-t transition-all ${
-                    level === 0
-                      ? 'bg-slate-100'
-                      : level <= 3
-                      ? 'bg-yellow-200'
-                      : level <= 6
-                      ? 'bg-orange-300'
-                      : 'bg-red-400'
-                  }`}
-                  style={{ height: `${(level / 10) * 100}%` }}
-                />
-                <span className="text-[10px] text-slate-400">
-                  {new Date(summary.painTrend.dates[i]).getDate()}
-                </span>
-              </div>
-            ))}
+            {summary.painTrend.levels.map((level, i) => {
+              const clamped = Math.min(Math.max(level, 0), 10);
+              // 柱状图需要“有确定高度的绘图区”才能让百分比高度生效：
+              // 旧结构里柱子的父级高度为 auto，height:xx% 会退化成 0 → 图表空白。
+              const barHeight = clamped === 0 ? 4 : (clamped / 10) * 100;
+              return (
+                <div key={i} className="flex-1 h-full flex flex-col items-center justify-end gap-1">
+                  <div className="w-full flex-1 flex items-end">
+                    <div
+                      className={`w-full rounded-t transition-all ${
+                        clamped === 0
+                          ? 'bg-slate-100'
+                          : clamped <= 3
+                          ? 'bg-yellow-200'
+                          : clamped <= 6
+                          ? 'bg-orange-300'
+                          : 'bg-red-400'
+                      }`}
+                      style={{ height: `${barHeight}%` }}
+                    />
+                  </div>
+                  <span className="text-[10px] text-slate-400">
+                    {new Date(summary.painTrend.dates[i]).getDate()}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -152,19 +176,25 @@ export const TrackingDashboard: React.FC<TrackingDashboardProps> = ({ onGoToDail
             <span className="text-xs text-blue-600">{summary.adherence.brace}%</span>
           </div>
           <div className="flex items-end gap-1 h-20">
-            {summary.braceTrend.hours.map((hours, i) => (
-              <div key={i} className="flex-1 flex flex-col items-center gap-1">
-                <div
-                  className={`w-full rounded-t transition-all ${
-                    hours >= 16 ? 'bg-blue-400' : hours >= 12 ? 'bg-blue-300' : hours > 0 ? 'bg-blue-200' : 'bg-slate-100'
-                  }`}
-                  style={{ height: `${(hours / 20) * 100}%` }}
-                />
-                <span className="text-[10px] text-slate-400">
-                  {new Date(summary.braceTrend.dates[i]).getDate()}
-                </span>
-              </div>
-            ))}
+            {summary.braceTrend.hours.map((hours, i) => {
+              const clamped = Math.min(Math.max(hours, 0), 20);
+              const barHeight = clamped === 0 ? 4 : (clamped / 20) * 100;
+              return (
+                <div key={i} className="flex-1 h-full flex flex-col items-center justify-end gap-1">
+                  <div className="w-full flex-1 flex items-end">
+                    <div
+                      className={`w-full rounded-t transition-all ${
+                        clamped >= 16 ? 'bg-blue-400' : clamped >= 12 ? 'bg-blue-300' : clamped > 0 ? 'bg-blue-200' : 'bg-slate-100'
+                      }`}
+                      style={{ height: `${barHeight}%` }}
+                    />
+                  </div>
+                  <span className="text-[10px] text-slate-400">
+                    {new Date(summary.braceTrend.dates[i]).getDate()}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>

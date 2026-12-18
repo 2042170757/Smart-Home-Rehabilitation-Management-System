@@ -3,38 +3,31 @@ import { Brain, Sparkles, Clock, Zap } from 'lucide-react';
 
 interface ChatTypingProps {
   isCached?: boolean;
-  startTime?: number;
 }
+
+const STAGES = [
+  { icon: Brain, text: '小柱正在理解您的问题...', color: 'text-[var(--color-primary)]', bg: 'bg-[var(--color-primary-light)]', dotBg: 'bg-[var(--color-primary)]', dotBgOpacity: 'bg-[var(--color-primary)]/20' },
+  { icon: Sparkles, text: '正在分析孩子的脊柱健康情况...', color: 'text-[var(--color-secondary)]', bg: 'bg-[var(--color-secondary-light)]', dotBg: 'bg-[var(--color-secondary)]', dotBgOpacity: 'bg-[var(--color-secondary)]/20' },
+  { icon: Clock, text: '生成专业康复建议...', color: 'text-[var(--color-warning)]', bg: 'bg-[var(--color-warning-light)]', dotBg: 'bg-[var(--color-warning)]', dotBgOpacity: 'bg-[var(--color-warning)]/20' },
+  { icon: Sparkles, text: '马上就好，请稍候...', color: 'text-[var(--color-secondary)]', bg: 'bg-[var(--color-secondary-light)]', dotBg: 'bg-[var(--color-secondary)]', dotBgOpacity: 'bg-[var(--color-secondary)]/20' },
+] as const;
 
 /**
  * 智能思考指示器
  * 让用户明确知道：小柱正在"思考"，不是卡死了
  */
-export const ChatTyping: React.FC<ChatTypingProps> = ({ isCached = false, startTime = Date.now() }) => {
-  const [elapsed, setElapsed] = useState(0);
-  const [stage, setStage] = useState(0);
-
-  const stages = [
-    { icon: Brain, text: '小柱正在理解您的问题...', color: 'text-[var(--color-primary)]', bg: 'bg-[var(--color-primary-light)]', dotBg: 'bg-[var(--color-primary)]', dotBgOpacity: 'bg-[var(--color-primary)]/20' },
-    { icon: Sparkles, text: '正在分析孩子的脊柱健康情况...', color: 'text-[var(--color-secondary)]', bg: 'bg-[var(--color-secondary-light)]', dotBg: 'bg-[var(--color-secondary)]', dotBgOpacity: 'bg-[var(--color-secondary)]/20' },
-    { icon: Clock, text: '生成专业康复建议...', color: 'text-[var(--color-warning)]', bg: 'bg-[var(--color-warning-light)]', dotBg: 'bg-[var(--color-warning)]', dotBgOpacity: 'bg-[var(--color-warning)]/20' },
-    { icon: Sparkles, text: '马上就好，请稍候...', color: 'text-[var(--color-secondary)]', bg: 'bg-[var(--color-secondary-light)]', dotBg: 'bg-[var(--color-secondary)]', dotBgOpacity: 'bg-[var(--color-secondary)]/20' },
-  ];
+export const ChatTyping: React.FC<ChatTypingProps> = ({ isCached = false }) => {
+  // tick 每 500ms 递增一次；elapsed（秒）与阶段都由 tick 派生，
+  // 不在 render 期间读取 Date.now()（避免 purity 问题，也便于测试）。
+  const [tick, setTick] = useState(0);
 
   useEffect(() => {
     if (isCached) return;
 
-    const timer = setInterval(() => {
-      const seconds = Math.floor((Date.now() - startTime) / 1000);
-      setElapsed(seconds);
-      
-      // 每2秒切换一个阶段
-      const stageIndex = Math.min(Math.floor(seconds / 2), stages.length - 1);
-      setStage(stageIndex);
-    }, 500);
+    const timer = setInterval(() => setTick((value) => value + 1), 500);
 
     return () => clearInterval(timer);
-  }, [startTime, isCached]);
+  }, [isCached]);
 
   if (isCached) {
     return (
@@ -45,7 +38,10 @@ export const ChatTyping: React.FC<ChatTypingProps> = ({ isCached = false, startT
     );
   }
 
-  const currentStage = stages[stage];
+  const elapsed = Math.floor(tick / 2);
+  // 每2秒切换一个阶段
+  const stage = Math.min(Math.floor(elapsed / 2), STAGES.length - 1);
+  const currentStage = STAGES[stage];
   const Icon = currentStage.icon;
 
   return (

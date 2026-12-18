@@ -26,7 +26,6 @@ export const WeeklyCheckIn: React.FC<WeeklyCheckInProps> = ({
   completedDays,
   totalDays,
   days,
-  onViewFullCalendar,
 }) => {
   return (
     <Card

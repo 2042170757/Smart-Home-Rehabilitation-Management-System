@@ -4,7 +4,7 @@
  * 主叙事：这些临床数据是否完整、可信、可导出、可用于科研建模？
  */
 
-import React, { useState } from 'react';
+import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AppShell } from '../../components/layout/AppShell';
 import { PageHeader } from '../../components/layout/PageHeader';
@@ -13,8 +13,7 @@ import { Card } from '../../components/ui/Card';
 import { Progress } from '../../components/ui/Progress';
 import { Button } from '../../components/ui/Button';
 import { MetricDelta } from '../../components/report/MetricDelta';
-import { TrendMiniChart } from '../../components/report/TrendMiniChart';
-import { Database, Download, Upload, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Database, Download, Upload, CheckCircle2 } from 'lucide-react';
 
 export const DataCenterPage: React.FC = () => {
   const navigate = useNavigate();

@@ -1,0 +1,4 @@
+# Rehab data backend (:8000) — FastAPI + SQLite (sqlite3 is in the Python stdlib)
+fastapi>=0.110.0
+uvicorn>=0.29.0
+pydantic>=2.6.0

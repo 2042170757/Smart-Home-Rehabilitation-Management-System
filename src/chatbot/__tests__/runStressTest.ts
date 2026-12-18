@@ -596,6 +596,6 @@ export default runStressTests;
 
 // 如果在浏览器环境中，自动运行
 if (typeof window !== 'undefined') {
-  (window as any).runStressTests = runStressTests;
+  (window as Window & { runStressTests?: typeof runStressTests }).runStressTests = runStressTests;
   console.log('压力测试已加载，调用 runStressTests() 开始测试');
 }

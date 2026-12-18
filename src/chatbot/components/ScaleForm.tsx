@@ -7,11 +7,10 @@
  */
 
 import React, { useState, useMemo } from 'react';
-import { ArrowLeft, Send, Clock, AlertCircle, CheckCircle } from 'lucide-react';
+import { ArrowLeft, Send, Clock, AlertCircle } from 'lucide-react';
 import {
   getScaleDefinition,
-  calculateSRS22Score,
-  type ScaleDefinition,
+  calculateDefinitionScore,
   type ScaleQuestion,
   type ScaleData,
 } from '../../api/scaleApi';
@@ -31,6 +30,19 @@ export const ScaleForm: React.FC<ScaleFormProps> = ({ task, onComplete, onCancel
   const definition = getScaleDefinition(task.scale_id);
   const [answers, setAnswers] = useState<Record<string, number | string>>({});
   const [currentStep, setCurrentStep] = useState(0);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  // 按 category 分组问题（Hooks 必须在任何条件 return 之前调用，保持调用顺序稳定）
+  const groupedQuestions = useMemo(() => {
+    const groups: Record<string, ScaleQuestion[]> = {};
+    if (!definition) return groups;
+    for (const q of definition.questions) {
+      const cat = q.category || '其他';
+      if (!groups[cat]) groups[cat] = [];
+      groups[cat].push(q);
+    }
+    return groups;
+  }, [definition]);
 
   // 如果没有找到量表定义，显示错误
   if (!definition) {
@@ -49,17 +61,6 @@ export const ScaleForm: React.FC<ScaleFormProps> = ({ task, onComplete, onCancel
     );
   }
 
-  // 按 category 分组问题
-  const groupedQuestions = useMemo(() => {
-    const groups: Record<string, ScaleQuestion[]> = {};
-    for (const q of definition.questions) {
-      const cat = q.category || '其他';
-      if (!groups[cat]) groups[cat] = [];
-      groups[cat].push(q);
-    }
-    return groups;
-  }, [definition]);
-
   const categories = Object.keys(groupedQuestions);
   const currentCategory = categories[currentStep];
   const currentQuestions = groupedQuestions[currentCategory] || [];
@@ -76,11 +77,14 @@ export const ScaleForm: React.FC<ScaleFormProps> = ({ task, onComplete, onCancel
   };
 
   const handleSubmit = async () => {
+    if (!definition) return;
+    setSubmitError(null);
+
     // 构建 scale_data
     let scaleData: ScaleData;
 
     if (definition.type === 'standard') {
-      // 标准化量表（如 SRS-22）
+      // 标准化量表（如 SRS-22 / MBI / Berg）：按题目选项上限计满分，并按 category 分维度
       const numericAnswers: Record<string, number> = {};
       const scaleAnswers = definition.questions.map((q) => {
         const val = answers[q.id];
@@ -95,7 +99,7 @@ export const ScaleForm: React.FC<ScaleFormProps> = ({ task, onComplete, onCancel
         };
       });
 
-      const scoreResult = calculateSRS22Score(numericAnswers);
+      const scoreResult = calculateDefinitionScore(definition, numericAnswers);
 
       scaleData = {
         scaleId: definition.id,
@@ -130,7 +134,12 @@ export const ScaleForm: React.FC<ScaleFormProps> = ({ task, onComplete, onCancel
       scale_data: scaleData,
     };
 
-    await submitScaleTask(payload, scaleData);
+    try {
+      await submitScaleTask(payload, scaleData);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : '提交量表失败，请稍后重试');
+      return;
+    }
     onComplete();
   };
 
@@ -171,6 +180,19 @@ export const ScaleForm: React.FC<ScaleFormProps> = ({ task, onComplete, onCancel
 
       {/* 问题区域 */}
       <div className="p-6 space-y-6">
+        {submitError && (
+          <div
+            role="alert"
+            aria-live="polite"
+            className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700"
+          >
+            <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5 text-red-500" />
+            <div className="flex-1">
+              <p className="font-semibold">量表提交失败</p>
+              <p className="mt-0.5 leading-relaxed">{submitError}</p>
+            </div>
+          </div>
+        )}
         <h3 className="text-sm font-medium text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-lg inline-block">
           {getCategoryLabel(currentCategory)}
         </h3>
@@ -182,12 +204,12 @@ export const ScaleForm: React.FC<ScaleFormProps> = ({ task, onComplete, onCancel
               {question.required && <span className="text-red-400 ml-1">*</span>}
             </label>
 
-            {question.type === 'rating' && question.options && (
-              <div className="grid grid-cols-5 gap-2">
+            {(question.type === 'rating' || question.type === 'choice') && question.options && (
+              <div className={question.type === 'rating' ? 'grid grid-cols-5 gap-2' : 'flex flex-wrap gap-2'}>
                 {question.options.map((opt) => (
                   <button
                     key={String(opt.value)}
-                    onClick={() => handleAnswer(question.id, opt.value as number)}
+                    onClick={() => handleAnswer(question.id, opt.value)}
                     className={`py-3 px-2 rounded-xl border-2 text-xs font-medium transition-all ${
                       answers[question.id] === opt.value
                         ? 'border-emerald-500 bg-emerald-50 text-emerald-700'

@@ -5,10 +5,17 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:all": "node scripts/dev-all.mjs",
+    "backend": "node scripts/run-backend.mjs",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
+    "test": "vitest run",
+    "test:ui": "node scripts/ui-smoke.mjs",
     "preview": "vite preview",
     "server": "tsx server/index.ts"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
   },
   "dependencies": {
     "dotenv": "^17.4.2",
@@ -34,6 +41,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.6.0",
+    "playwright-core": "^1.66.1",
     "tailwindcss": "^4.3.0",
     "tsx": "^4.19.0",
     "typescript": "~6.0.2",

@@ -22,6 +22,7 @@ import {
   scheduleExtraction,
   assembleFreeChatContext,
 } from '../../context';
+import { useChildContextStore } from '../../context';
 import { countTokens } from '../utils/tokenCounter';
 import { buildLLMMessages, getTruncationStats } from '../utils/contextWindow';
 import { responseCache } from '../utils/responseCache';
@@ -43,6 +44,8 @@ export function createAgentLLMSlice(
     // ── LLM 状态检测 ──
     checkLLMStatus: async () => {
       const available = await checkLLMAvailable();
+      // 健康检查成功说明服务恢复：清空连续失败计数，避免 "重连成功后仍立即降级"
+      if (available) resetFailureCount();
       set({ llmAvailable: available });
       return available;
     },
@@ -55,6 +58,18 @@ export function createAgentLLMSlice(
 
     // ── 发送自由文本到 LLM（WebSocket 流式） ──
     sendFreeTextStream: async (text) => {
+      // 防重入：上一条流式回复尚未结束时忽略重复发送（避免重复用户消息/并发流互相覆盖）
+      if (get().llmProcessing) return;
+      const requestPatientId = get().patientId;
+      if (!requestPatientId) return;
+      const stillCurrent = () => get().patientId === requestPatientId;
+      // 立即占用“处理中”标记：覆盖 consolidate / 健康检查等前置 await，防止重复发送
+      set({ llmProcessing: true });
+
+      // 记录是否已经把用户消息写入列表：降级到规则引擎时据此避免重复回显用户消息
+      let userMessageAdded = false;
+      let botMsgId: string | null = null;
+
       try {
         await consolidateSessionIfNewDay(
           get().messages,
@@ -62,21 +77,28 @@ export function createAgentLLMSlice(
           get().lastAssessmentSummary,
           set,
         );
+        if (!stillCurrent()) return;
 
         const state = get();
-        const { patientName, hasDueReminder } = state;
+        const { hasDueReminder } = state;
 
+        // 连续流式失败达到阈值 → 直接降级规则引擎，不再重复连接
         if (shouldFallback()) {
-          set({ llmAvailable: false });
+          set({ llmAvailable: false, llmProcessing: false });
+          await get().advanceStep(text);
+          return;
         }
 
         if (!state.llmAvailable) {
           // 快速重试一次健康检查（可能异步检测尚未完成）
           const rechecked = await checkLLMAvailable().catch(() => false);
+          if (!stillCurrent()) return;
           if (rechecked) {
+            resetFailureCount();
             set({ llmAvailable: true });
           } else {
-            get().advanceStep(text);
+            set({ llmProcessing: false });
+            await get().advanceStep(text);
             return;
           }
         }
@@ -84,7 +106,6 @@ export function createAgentLLMSlice(
         // 本地缓存命中 — 即时响应
         const cachedResponse = responseCache.get(text);
         if (cachedResponse) {
-          const botMsgId = nanoid(8);
           const userMsg: ChatMessage = {
             id: nanoid(8),
             role: 'user',
@@ -96,25 +117,27 @@ export function createAgentLLMSlice(
             messages: [
               ...s.messages,
               userMsg,
-              { id: botMsgId, role: 'bot', text: cachedResponse, timestamp: Date.now() },
+              { id: nanoid(8), role: 'bot', text: cachedResponse, timestamp: Date.now() },
             ],
           }));
           return;
         }
 
-        const botMsgId = nanoid(8);
+        const newBotMsgId = nanoid(8);
+        botMsgId = newBotMsgId;
         const userMsg: ChatMessage = {
           id: nanoid(8),
           role: 'user',
           text,
           timestamp: Date.now(),
         };
+        userMessageAdded = true;
         set((s) => ({
           llmProcessing: true,
           messages: [
             ...s.messages,
             userMsg,
-            { id: botMsgId, role: 'bot', text: '', timestamp: Date.now() },
+            { id: newBotMsgId, role: 'bot', text: '', timestamp: Date.now() },
           ],
         }));
 
@@ -191,23 +214,28 @@ export function createAgentLLMSlice(
           },
           {
             onToken: (token) => {
+              if (!stillCurrent()) return;
               streamedReplyText += token;
               set((s) => ({
                 messages: s.messages.map((m) =>
-                  m.id === botMsgId ? { ...m, text: m.text + token } : m,
+                  m.id === newBotMsgId ? { ...m, text: m.text + token } : m,
                 ),
               }));
             },
             onDone: (result) => {
+              if (!stillCurrent()) return;
               resetFailureCount();
-              const finalText = result.content || streamedReplyText;
+              const rawText = result.content || streamedReplyText;
+              const finalText = rawText.trim()
+                ? rawText
+                : '小柱刚才没有听清楚，可以换一种说法再问我一次吗？😊';
               if (result.content) {
                 responseCache.set(text, result.content);
               }
               set((s) => ({
                 llmProcessing: false,
                 messages: s.messages.map((m) =>
-                  m.id === botMsgId
+                  m.id === newBotMsgId
                     ? {
                         ...m,
                         text: finalText,
@@ -229,17 +257,21 @@ export function createAgentLLMSlice(
             },
             onError: (error) => {
               console.warn('[AgentStore] Stream error:', error);
+              // 患者已切换/退出：不把旧请求的失败写进新患者会话
+              if (!stillCurrent()) return;
+              const fallbackNow = shouldFallback();
               set((s) => ({
                 llmProcessing: false,
+                llmAvailable: fallbackNow ? false : s.llmAvailable,
                 messages: s.messages.map((m) =>
-                  m.id === botMsgId
+                  m.id === newBotMsgId
                     ? { ...m, text: '小柱暂时无法连接，让我用另一种方式帮您。' }
                     : m,
                 ),
               }));
-              if (shouldFallback()) {
-                set({ llmAvailable: false });
-                get().advanceStep(text);
+              if (fallbackNow) {
+                // 降级规则引擎：跳过用户消息回显，避免同一条提问出现两次
+                void get().advanceStep(text, { skipUserEcho: userMessageAdded });
               }
             },
           },
@@ -249,23 +281,20 @@ export function createAgentLLMSlice(
         console.error('[AgentStore] sendFreeTextStream unexpected error:', err);
         set((s) => {
           // 给用户一条友好的回复
-          const lastMsg = s.messages[s.messages.length - 1];
-          if (lastMsg && lastMsg.role === 'bot' && lastMsg.text === '') {
-            // 替换那个空 bot 消息
-            return {
-              llmProcessing: false,
-              messages: s.messages.map((m) =>
-                m.id === lastMsg.id
-                  ? { ...m, text: '小柱暂时无法连接，让我用另一种方式帮您。' }
-                  : m,
-              ),
-            };
-          }
-          return { llmProcessing: false };
+          return {
+            llmProcessing: false,
+            messages: botMsgId
+              ? s.messages.map((m) =>
+                  m.id === botMsgId && m.text === ''
+                    ? { ...m, text: '小柱暂时无法连接，让我用另一种方式帮您。' }
+                    : m,
+                )
+              : s.messages,
+          };
         });
         // 尝试规则引擎兜底
         try {
-          get().advanceStep(text);
+          await get().advanceStep(text, { skipUserEcho: userMessageAdded });
         } catch {
           // 彻底兜底
         }

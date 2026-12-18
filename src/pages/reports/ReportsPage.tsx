@@ -13,7 +13,6 @@ import { ReportStatusPanel } from '../../components/report/ReportStatusPanel';
 import { DataCompletenessCard } from '../../components/report/DataCompletenessCard';
 import { ReportModuleCard } from '../../components/report/ReportModuleCard';
 import { MetricDelta } from '../../components/report/MetricDelta';
-import { TrendMiniChart } from '../../components/report/TrendMiniChart';
 import { PatientQueueCard } from '../../components/clinical/PatientQueueCard';
 import { EmptyStateActionPanel } from '../../components/ui/EmptyStateActionPanel';
 import { Card } from '../../components/ui/Card';

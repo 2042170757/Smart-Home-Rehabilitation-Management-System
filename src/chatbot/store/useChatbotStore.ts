@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Answers, RiskResult } from '../types';
 import { useAgentStore } from './useAgentStore';
+import { useScaleStore } from './useScaleStore';
+import { useTrackingStore } from '../../tracking/store/useTrackingStore';
 
 /**
  * Chatbot 身份 Store — 患者身份 + 路由守卫
@@ -47,6 +49,9 @@ export const useChatbotStore = create<ChatbotState>()(
       setPatient: (id, name, meta) => {
         // 先重置对话引擎核心状态（将 view 重置回 'chat'、清空旧消息与状态锁），规避摄像头残留与账号越界 Bug
         useAgentStore.getState().resetAgent();
+        // 同步绑定追踪/量表 store：切换患者时立即清空旧患者数据（历史打卡由 App 协调拉取）
+        useTrackingStore.getState().setPatient(id, name);
+        useScaleStore.getState().setPatient(id);
         const gender = toGenderLabel(meta?.sex);
 
         set({

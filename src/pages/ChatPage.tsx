@@ -91,7 +91,6 @@ export const ChatPage: React.FC = () => {
     finalScreeningData,
     translatedAssessment,
     dynamicPlaceholder,
-    llmAvailable,
     llmProcessing,
     adviceLoading,
     displayAdvice,
@@ -107,15 +106,14 @@ export const ChatPage: React.FC = () => {
 
   const [inputValue, setInputValue] = useState('');
   const [showChatPanel, setShowChatPanel] = useState(false);
-  const [showOnboarding, setShowOnboarding] = useState(false);
-
-  // P2-2: 首次使用新手引导
-  useEffect(() => {
-    const seen = localStorage.getItem('xiaozhu_onboarding_seen');
-    if (!seen) {
-      setShowOnboarding(true);
+  // P2-2: 首次使用新手引导（惰性初始化，避免在 effect 内同步 setState 造成级联渲染）
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
+    try {
+      return !localStorage.getItem('xiaozhu_onboarding_seen');
+    } catch {
+      return false;
     }
-  }, []);
+  });
 
   const dismissOnboarding = () => {
     setShowOnboarding(false);

@@ -17,7 +17,6 @@ export const ChatInput: React.FC = () => {
   const isBotTyping = useAgentStore((s) => s.isBotTyping);
   const sendFreeTextStream = useAgentStore((s) => s.sendFreeTextStream);
   const advanceStep = useAgentStore((s) => s.advanceStep);
-  const resetLLMStatus = useAgentStore((s) => s.resetLLMStatus);
   const checkLLMStatus = useAgentStore((s) => s.checkLLMStatus);
 
   // Focus only once on initial mount to prevent viewport jumps/jitters during chat flow transitions

@@ -7,6 +7,7 @@ import {
   submitPrescriptionFeedback,
   type Prescription,
 } from '../api/prescriptionApi';
+import { isAbortError } from '../services/apiClient';
 
 const STATUS_LABELS: Record<string, string> = {
   active: '执行中',
@@ -34,7 +35,9 @@ export const PrescriptionsPage: React.FC = () => {
   const patientName = useChatbotStore((s) => s.patientName);
 
   const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
+  const [loadedPatientId, setLoadedPatientId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [reloadToken, setReloadToken] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [feedbackText, setFeedbackText] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState<string | null>(null);
@@ -46,28 +49,48 @@ export const PrescriptionsPage: React.FC = () => {
     feedbackTextRef.current = feedbackText;
   }, [feedbackText]);
 
-  // ── 加载处方列表 ──
-  const loadPrescriptions = useCallback(async () => {
-    if (!patientId) {
-      setLoading(false);
-      return;
-    }
-    try {
+  // ── 加载处方列表（切换患者时丢弃旧患者结果，避免串号） ──
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+
+    const run = async () => {
+      if (!patientId) {
+        setPrescriptions([]);
+        setLoadedPatientId(null);
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       setError(null);
-      const data = await getPatientPrescriptions(patientId);
-      setPrescriptions(data.prescriptions || []);
-    } catch (err) {
-      console.error('[Prescriptions] Load failed:', err);
-      setError('加载康复处方失败，请确保后端服务已启动');
-    } finally {
-      setLoading(false);
-    }
-  }, [patientId]);
+      try {
+        const data = await getPatientPrescriptions(patientId, controller.signal);
+        if (cancelled) return;
+        setPrescriptions(Array.isArray(data.prescriptions) ? data.prescriptions : []);
+        setLoadedPatientId(patientId);
+      } catch (err) {
+        if (cancelled || isAbortError(err)) return;
+        console.error('[Prescriptions] Load failed:', err);
+        setError('加载康复处方失败，请确保后端服务已启动');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
 
-  useEffect(() => {
-    loadPrescriptions();
-  }, [loadPrescriptions]);
+    void run();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [patientId, reloadToken]);
+
+  const reloadPrescriptions = useCallback(() => {
+    setReloadToken((token) => token + 1);
+  }, []);
+
+  // 仅展示属于当前患者的已加载处方（防止患者切换瞬间闪出上一位孩子的处方）
+  const visiblePrescriptions = loadedPatientId === patientId ? prescriptions : [];
+  const showLoading = loading || (!!patientId && loadedPatientId !== patientId);
 
   // ── 提交反馈 ──
   const handleFeedback = useCallback(
@@ -110,7 +133,7 @@ export const PrescriptionsPage: React.FC = () => {
       title={patientName ? `${patientName} 的康复方案` : '康复处方'}
       backPath="/chat"
     >
-      {loading && (
+      {showLoading && (
         <div className="flex flex-col items-center justify-center py-24 gap-3">
           <div className="w-9 h-9 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin" />
           <span className="text-xs font-semibold text-slate-400">正在调取康复医师方案...</span>
@@ -124,7 +147,7 @@ export const PrescriptionsPage: React.FC = () => {
             <p className="font-extrabold text-red-950">无法拉取康复方案</p>
             <p className="mt-1 text-red-600 text-xs font-medium leading-relaxed">{error}</p>
             <button
-              onClick={loadPrescriptions}
+              onClick={reloadPrescriptions}
               className="mt-3 inline-flex items-center justify-center px-4 py-1.5 rounded-xl bg-red-100 hover:bg-red-200 text-xs font-bold text-red-800 transition-all active:scale-95"
             >
               点我重新拉取
@@ -133,7 +156,7 @@ export const PrescriptionsPage: React.FC = () => {
         </div>
       )}
 
-      {!loading && !error && prescriptions.length === 0 && (
+      {!showLoading && !error && visiblePrescriptions.length === 0 && (
         <div className="flex flex-col items-center justify-center py-28 text-slate-400/80 gap-3">
           <div className="w-16 h-16 rounded-full bg-white/70 flex items-center justify-center shadow-sm text-slate-400">
             <FileText size={32} strokeWidth={1.5} />
@@ -145,9 +168,9 @@ export const PrescriptionsPage: React.FC = () => {
         </div>
       )}
 
-      {!loading &&
+      {!showLoading &&
         !error &&
-        prescriptions.map((rx) => (
+        visiblePrescriptions.map((rx) => (
           <div
             key={rx.id}
             className="mb-4 rounded-3xl border border-white/80 bg-white/80 backdrop-blur-md shadow-md hover:shadow-lg transition-all overflow-hidden"

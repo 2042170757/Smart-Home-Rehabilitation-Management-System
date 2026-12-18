@@ -3,6 +3,9 @@
  *
  * 提供：
  *   LLM Proxy:  WS   /api/chatbot/ws/chat         (流式对话，前端唯一对话通道)
+ *   LLM REST:   POST /api/chatbot/chat            (非流式对话)
+ *               POST /api/chatbot/session-summary (会话总结)
+ *               GET  /api/chatbot/health          (LLM 配置健康检查)
  *   Integration APIs — 康复师↔家长数据通道:
  *     Family:    POST /api/integration/family/login
  *     Assessment:GET  /api/integration/assessment/summary/:patientId
@@ -24,14 +27,24 @@
  *                POST /api/chatbot/tool/submit
  *     Summary:   POST /api/chatbot/session-summary
  *
- * Start:  npx tsx server/index.ts
+ * Start:  npx tsx server/index.ts   (or from repo root: npm run server)
  * Port:   8002 (matches Vite proxy in vite.config.ts)
+ * Env:    server/.env (loaded by ./env.ts regardless of cwd; root .env as fallback)
  */
 
-import 'dotenv/config';
+import './env';
 import http from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
-import { streamChatCompletion, isConfigured, type LLMMessage } from './llmClient';
+import {
+  streamChatCompletion,
+  isConfigured,
+  getConfigSummary,
+  toLLMError,
+  LLMError,
+  type LLMMessage,
+} from './llmClient';
+import { normalizeLLMMessages, prependSystemPromptIfMissing } from './chatMessages';
+import { getRehabApiBase } from './env';
 import { initDB } from './db';
 import {
   sendJSON,
@@ -71,6 +84,14 @@ const DEFAULT_SYSTEM_PROMPT = `你叫"小柱"，是儿童脊柱康复小助手�
 3. 多用"早发现早干预"等正向语言
 4. 没有数据时如实说明`;
 
+/** 构造"LLM 未配置"错误（与 llmClient 中保持一致的文案/错误码）。 */
+function notConfiguredError(): LLMError {
+  return new LLMError(
+    'LLM_NOT_CONFIGURED',
+    'LLM 未配置：缺少 DEEPSEEK_API_KEY，请在 server/.env 中配置后重启服务',
+  );
+}
+
 // ── HTTP Server ──
 
 const server = http.createServer(async (req, res) => {
@@ -82,6 +103,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     // ── Health check ──
+    // `llm` 仅表示是否已配置 API Key（不发起外部请求，前端用它决定是否启用 LLM 功能）。
     if (req.method === 'GET' && pathname === '/api/chatbot/health') {
       sendJSON(res, 200, { llm: isConfigured() });
       return;
@@ -96,7 +118,8 @@ const server = http.createServer(async (req, res) => {
     // ── 404 ──
     sendError(res, 404, `Not found: ${req.method} ${pathname}`);
   } catch (err) {
-    console.error('[http] Error:', err);
+    const e = toLLMError(err);
+    console.error(`[http] Error: [${e.code}] ${e.message}`);
     sendError(res, 500, 'Internal server error');
   }
 });
@@ -108,61 +131,139 @@ const wss = new WebSocketServer({ server, path: '/api/chatbot/ws/chat' });
 wss.on('connection', (ws: WebSocket) => {
   console.log('[ws] Client connected');
 
-  ws.on('message', async (raw) => {
-    try {
-      const body: {
-        messages: Array<{ role: string; content: string }>;
-        patientContext?: Record<string, unknown>;
-        availableTools?: string[];
-        systemPrompt?: string;
-      } = JSON.parse(raw.toString());
+  // 每个连接同一时刻只处理一条流，避免两条回复的 token 交错。
+  let busy = false;
+  let clientClosed = false;
+  let activeAbort: AbortController | null = null;
 
-      if (!isConfigured()) {
-        ws.send(JSON.stringify({ type: 'error', content: 'LLM not configured' }));
-        ws.close();
+  /** 仅在连接仍打开时发送，避免客户端提前断开造成二次异常。 */
+  const safeSend = (payload: unknown): void => {
+    if (clientClosed || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch (err) {
+      console.error('[ws] Failed to send frame:', (err as Error).message);
+    }
+  };
+
+  /** 发送结构化错误事件：content 为可直接展示给用户的中文说明（绝不含密钥）。 */
+  const sendWsError = (e: LLMError): void => {
+    safeSend({
+      type: 'error',
+      code: e.code,
+      content: e.message,
+      ...(e.upstreamStatus !== undefined ? { upstreamStatus: e.upstreamStatus } : {}),
+    });
+  };
+
+  const sendWsBadRequest = (message: string): void => {
+    safeSend({ type: 'error', code: 'LLM_BAD_REQUEST', content: message });
+  };
+
+  ws.on('message', async (raw) => {
+    if (busy) {
+      sendWsError(
+        new LLMError('LLM_BAD_REQUEST', '上一条消息仍在生成中，请收到回复后再发送下一条'),
+      );
+      return;
+    }
+
+    // 1) 解析并校验请求体
+    let body: {
+      messages?: unknown;
+      patientContext?: Record<string, unknown>;
+      availableTools?: string[];
+      systemPrompt?: unknown;
+    };
+    try {
+      const parsed: unknown = JSON.parse(raw.toString());
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('body is not an object');
+      }
+      body = parsed as typeof body;
+    } catch {
+      sendWsBadRequest('请求格式错误：消息必须是合法 JSON 对象');
+      return;
+    }
+
+    // 2) 未配置 key：明确告知并关闭连接（不尝试上游请求）
+    if (!isConfigured()) {
+      const e = notConfiguredError();
+      console.error(`[ws] error: [${e.code}] ${e.message}`);
+      sendWsError(e);
+      ws.close(1013, 'LLM not configured');
+      return;
+    }
+
+    let messages: LLMMessage[];
+    try {
+      const clientMessages = normalizeLLMMessages(body.messages, 'messages');
+      const systemPrompt =
+        typeof body.systemPrompt === 'string' && body.systemPrompt.trim().length > 0
+          ? body.systemPrompt
+          : DEFAULT_SYSTEM_PROMPT;
+      // 前端 messages[0] 通常已经是 system prompt；此时不再重复 prepend（旧实现会发两份 system）。
+      messages = prependSystemPromptIfMissing(clientMessages, systemPrompt);
+      if (messages.length === 0) {
+        sendWsBadRequest('messages 不能为空：至少发送一条用户消息');
         return;
       }
+    } catch (err) {
+      const e = toLLMError(err);
+      console.error(`[ws] invalid request: [${e.code}] ${e.message}`);
+      sendWsError(e);
+      return;
+    }
 
-      const messages: LLMMessage[] = [];
-      const systemPrompt = body.systemPrompt || DEFAULT_SYSTEM_PROMPT;
-      messages.push({ role: 'system', content: systemPrompt });
+    // 3) 流式调用 LLM
+    busy = true;
+    const abort = new AbortController();
+    activeAbort = abort;
+    let fullContent = '';
 
-      for (const msg of body.messages) {
-        messages.push({ role: msg.role as 'user' | 'assistant', content: msg.content });
+    try {
+      for await (const token of streamChatCompletion(messages, { signal: abort.signal })) {
+        fullContent += token;
+        safeSend({ type: 'token', content: token });
       }
 
-      let fullContent = '';
+      if (clientClosed) return;
 
-      try {
-        for await (const token of streamChatCompletion(messages)) {
-          fullContent += token;
-          ws.send(JSON.stringify({ type: 'token', content: token }));
-        }
-
-        const toolCall = detectToolCall(fullContent);
-        ws.send(JSON.stringify({
-          type: 'done',
-          result: {
-            type: toolCall ? 'tool_call' : 'text',
-            content: fullContent,
-            toolCall,
-          },
-        }));
-      } catch (err) {
-        console.error('[ws] Stream error:', err);
-        ws.send(JSON.stringify({ type: 'error', content: 'LLM stream failed' }));
+      const toolCall = detectToolCall(fullContent);
+      safeSend({
+        type: 'done',
+        result: {
+          type: toolCall ? 'tool_call' : 'text',
+          content: fullContent,
+          toolCall,
+        },
+      });
+    } catch (err) {
+      const e = toLLMError(err);
+      if (e.code === 'LLM_ABORTED' && clientClosed) {
+        console.log('[ws] Stream aborted: client disconnected');
+      } else {
+        console.error(
+          `[ws] Stream error: [${e.code}]${e.upstreamStatus !== undefined ? ` upstream=${e.upstreamStatus}` : ''} ${e.message}`,
+        );
+        // 给前端明确原因（如上游 401/模型错误/超时），而不是笼统的 "LLM stream failed"。
+        sendWsError(e);
       }
-    } catch {
-      ws.send(JSON.stringify({ type: 'error', content: 'Invalid message format' }));
+    } finally {
+      if (activeAbort === abort) activeAbort = null;
+      busy = false;
     }
   });
 
   ws.on('close', () => {
+    clientClosed = true;
+    // 客户端断开后中止仍在进行的上游请求，避免继续消耗 token。
+    activeAbort?.abort(new Error('WebSocket client disconnected'));
     console.log('[ws] Client disconnected');
   });
 
   ws.on('error', (err) => {
-    console.error('[ws] Error:', err);
+    console.error('[ws] Error:', (err as Error).message);
   });
 });
 
@@ -172,9 +273,16 @@ wss.on('connection', (ws: WebSocket) => {
 initDB();
 
 server.listen(PORT, () => {
+  const cfg = getConfigSummary();
   console.log(`\n🦕 小柱 Backend Server (LLM + Chatbot Support)`);
   console.log(`   HTTP:       http://localhost:${PORT}`);
   console.log(`   WebSocket:  ws://localhost:${PORT}/api/chatbot/ws/chat`);
-  console.log(`   LLM:        ${isConfigured() ? '✅ Configured' : '❌ Not configured (set DEEPSEEK_API_KEY)'}`);
+  console.log(`   LLM:        ${cfg.configured ? '✅ Configured' : '❌ Not configured (set DEEPSEEK_API_KEY in server/.env)'}`);
+  if (cfg.configured) {
+    console.log(`   Model:      ${cfg.model}${cfg.fallbackModel !== cfg.model ? ` (fallback: ${cfg.fallbackModel})` : ''}`);
+    console.log(`   Endpoint:   ${cfg.endpoint ?? `⚠️ invalid DEEPSEEK_BASE_URL: ${cfg.configError ?? 'unknown error'}`}`);
+    if (cfg.proxyConfigured) console.log('   Proxy:      HTTPS_PROXY/HTTP_PROXY detected (applied to external LLM requests)');
+  }
+  console.log(`   Rehab API:  ${getRehabApiBase()}`);
   console.log(`   APIs:       6 chatbot support endpoints (CRUD migrated to Python :8000)\n`);
 });

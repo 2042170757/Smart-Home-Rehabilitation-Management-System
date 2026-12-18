@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { CheckCircle2, AlertCircle, ArrowRight } from 'lucide-react';
+import { CheckCircle2, ArrowRight } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Progress } from '../ui/Progress';
 import { Button } from '../ui/Button';

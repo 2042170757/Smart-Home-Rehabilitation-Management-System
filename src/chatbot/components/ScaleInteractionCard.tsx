@@ -43,41 +43,72 @@ export const ScaleInteractionCard: React.FC<ScaleInteractionCardProps> = ({
   const answeredCurrent = answers[currentQuestion.id] !== undefined;
 
   const mountedRef = useRef(true);
-  useEffect(() => { return () => { mountedRef.current = false; }; }, []);
+  const advanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    // StrictMode 下 effect 会 mount → cleanup → mount：每次 setup 都要恢复 true，
+    // 否则开发模式下 mountedRef 永远是 false，选完选项后不会自动进入下一题。
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (advanceTimerRef.current) {
+        clearTimeout(advanceTimerRef.current);
+        advanceTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // ── Handlers ──
 
-  const handleSelectOption = useCallback((score: number, text: string) => {
-    setAnswers(prev => ({ ...prev, [currentQuestion.id]: { score, text } }));
-    if (currentStep < questionsCount - 1) {
-      setTimeout(() => { if (mountedRef.current) setCurrentStep(prev => prev + 1); }, 200);
-    } else {
-      setTimeout(() => { if (mountedRef.current) setMode('confirm'); }, 300);
+  const clearAdvanceTimer = useCallback(() => {
+    if (advanceTimerRef.current) {
+      clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = null;
     }
-  }, [currentStep, currentQuestion.id, questionsCount]);
-
-  const handlePrev = useCallback(() => {
-    if (currentStep > 0) setCurrentStep(prev => prev - 1);
-    else setMode('intro');
-  }, [currentStep]);
-
-  const handleNext = useCallback(() => {
-    if (answeredCurrent && currentStep < questionsCount - 1) setCurrentStep(prev => prev + 1);
-    else if (answeredCurrent) setMode('confirm');
-  }, [answeredCurrent, currentStep, questionsCount]);
-
-  const handleEditQuestion = useCallback((qIndex: number) => {
-    setCurrentStep(qIndex);
-    setMode('filling');
   }, []);
 
+  const handleSelectOption = useCallback((score: number, text: string) => {
+    setAnswers(prev => ({ ...prev, [currentQuestion.id]: { score, text } }));
+    // 取消上一次待执行的自动跳转：连续点击/双击同一题时不会连跳两题
+    clearAdvanceTimer();
+    if (currentStep < questionsCount - 1) {
+      advanceTimerRef.current = setTimeout(() => {
+        advanceTimerRef.current = null;
+        if (mountedRef.current) setCurrentStep(prev => prev + 1);
+      }, 200);
+    } else {
+      advanceTimerRef.current = setTimeout(() => {
+        advanceTimerRef.current = null;
+        if (mountedRef.current) setMode('confirm');
+      }, 300);
+    }
+  }, [clearAdvanceTimer, currentStep, currentQuestion.id, questionsCount]);
+
+  const handlePrev = useCallback(() => {
+    clearAdvanceTimer();
+    if (currentStep > 0) setCurrentStep(prev => prev - 1);
+    else setMode('intro');
+  }, [clearAdvanceTimer, currentStep]);
+
+  const handleNext = useCallback(() => {
+    clearAdvanceTimer();
+    if (answeredCurrent && currentStep < questionsCount - 1) setCurrentStep(prev => prev + 1);
+    else if (answeredCurrent) setMode('confirm');
+  }, [clearAdvanceTimer, answeredCurrent, currentStep, questionsCount]);
+
+  const handleEditQuestion = useCallback((qIndex: number) => {
+    clearAdvanceTimer();
+    setCurrentStep(qIndex);
+    setMode('filling');
+  }, [clearAdvanceTimer]);
+
   const handleReset = useCallback(() => {
+    clearAdvanceTimer();
     setAnswers({});
     setCurrentStep(0);
     setMode('intro');
     setStatus('filling');
     setErrorMsg('');
-  }, []);
+  }, [clearAdvanceTimer]);
 
   const handleSubmit = useCallback(async () => {
     const unanswered = template.questions.filter(q => !answers[q.id]);
