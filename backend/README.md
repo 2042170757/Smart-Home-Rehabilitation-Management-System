@@ -159,7 +159,7 @@ python -m pytest backend/tests -q       # 36 项：账号审核/会话限流/对
 node scripts/e2e.mjs                     # 隔离后端+Vite+浏览器真实点击（详见根 README）
 ```
 
-- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`、`PATROL_ENABLED=0`；当前切片 1–7 共 50 项 pytest。
+- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`、`PATROL_ENABLED=0`；P0 最终共 52 项 pytest（含种子计划/反馈幂等验收）。
 - 并发/去重/快照不可变/证据校验等约束随对应切片补充；已有权限与审计约束为后续基础。
 
 ## 目录

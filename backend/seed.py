@@ -225,13 +225,80 @@ def _ensure_demo_clinical(conn: sqlite3.Connection) -> dict:
     return {"assessments": created_assessments, "reference_plans": created_references}
 
 
+def _ensure_demo_plans(conn: sqlite3.Connection) -> dict:
+    """为演示患者陈建国/林晓雯补齐审核生效的合成计划与任务实例（幂等）；陈建国补一条已完成反馈。"""
+    from types import SimpleNamespace
+
+    from .services import feedback as feedback_svc
+    from .services import plans as plan_svc
+
+    med = conn.execute("SELECT * FROM accounts WHERE username = 'medical_zhang' AND role = 'medical'").fetchone()
+    if med is None:
+        return {"plans_created": 0, "feedback_created": 0}
+    today = timeutil.today_shanghai()
+    start = today
+    review = today + timedelta(days=13)
+    end = today + timedelta(days=27)
+    created_plans = 0
+    created_feedback = 0
+    for username in ("patient_chen", "patient_lin"):
+        patient = conn.execute("SELECT p.* FROM patients p JOIN accounts a ON a.id = p.account_id WHERE a.username = ?", (username,)).fetchone()
+        if patient is None:
+            continue
+        active = conn.execute("SELECT id FROM plan_versions WHERE patient_id = ? AND status = 'active' ORDER BY version_no DESC LIMIT 1", (int(patient["id"]),)).fetchone()
+        if active is not None:
+            plan_id = int(active["id"])
+        else:
+            aid = conn.execute("SELECT id FROM assessments WHERE patient_id = ? ORDER BY assessed_at DESC, id DESC LIMIT 1", (int(patient["id"]),)).fetchone()
+            rid = conn.execute("SELECT id FROM reference_plans WHERE patient_id = ? ORDER BY created_at DESC, id DESC LIMIT 1", (int(patient["id"]),)).fetchone()
+            if aid is None or rid is None:
+                continue
+            refs = [f"assessment:{int(aid['id'])}", f"reference_plan:{int(rid['id'])}"]
+            payload = {
+                "overall_goal": "循序渐进恢复日常活动能力，提升训练执行稳定性并降低跌倒风险。",
+                "start_date": start.isoformat(), "end_date": end.isoformat(), "review_date": review.isoformat(),
+                "precautions": "训练需家属陪同；出现头晕、胸闷、明显疼痛或乏力加重时立即停止并联系医护。",
+                "change_summary": "演示种子：根据合成评估与参考方案生成的首版人工计划，经医护审核生效。",
+                "tasks": [
+                    {
+                        "task_code": "T01", "name": "关节活动与肌力训练", "instructions": "按参考方案进行低强度关节活动与肌力练习，动作缓慢，组间充分休息。",
+                        "frequency_per_day": 1, "schedule_times": ["09:00"], "duration_minutes": 15,
+                        "precautions": "出现头晕、胸闷或明显疼痛时立即停止并联系医护。", "completion_criteria": "按动作要点完成计划组数，无明显不适。",
+                        "rationale": "依据当前评估的康复目标与参考方案建议活动安排。", "evidence_refs": refs, "needs_professional_supplement": False,
+                    },
+                    {
+                        "task_code": "T02", "name": "坐站转移与短距离步行", "instructions": "在安全环境与家属陪同下进行辅助下坐站转移和短距离步行；如感不适立即坐下休息并联系医护。",
+                        "frequency_per_day": 2, "schedule_times": ["10:00", "16:00"], "duration_minutes": 10,
+                        "precautions": "如感头晕或明显不适立即停止并联系医护。", "completion_criteria": "安全完成当日两次练习，无跌倒或明显不适。",
+                        "rationale": "围绕评估中的功能与活动目标安排低强度练习。", "evidence_refs": refs, "needs_professional_supplement": False,
+                    },
+                ],
+                "open_questions": [],
+            }
+            draft = plan_svc.create_manual_draft(conn, med, patient, payload)
+            plan_svc.submit_plan(conn, med, int(draft["id"]))
+            plan_svc.review_plan(conn, med, int(draft["id"]), "approve", SimpleNamespace(comment="演示种子：资料完整，已核对任务与注意事项，同意生效。", confirm_self_review=True))
+            plan_id = int(draft["id"])
+            created_plans += 1
+        if username == "patient_chen" and conn.execute("SELECT COUNT(*) AS n FROM task_feedback WHERE patient_id = ?", (int(patient["id"]),)).fetchone()["n"] == 0:
+            inst = conn.execute(
+                "SELECT i.id FROM task_instances i WHERE i.plan_version_id = ? AND i.scheduled_date = ? AND i.status = 'pending' AND NOT EXISTS (SELECT 1 FROM task_feedback f WHERE f.task_instance_id = i.id) ORDER BY i.id LIMIT 1",
+                (plan_id, today.isoformat()),
+            ).fetchone()
+            if inst is not None:
+                feedback_svc.create_patient_feedback(conn, patient, int(inst["id"]), SimpleNamespace(feedback_state="completed", tags=[], note="演示种子：今日已完成首次训练，动作顺畅，无明显不适。", reporter="self"))
+                created_feedback += 1
+    return {"plans_created": created_plans, "feedback_created": created_feedback}
+
+
 def seed_demo(conn: sqlite3.Connection, force: bool = False) -> dict:
     """写入演示账号；若已有非管理员账号且非 force，则跳过。调用方负责事务。"""
     admin = account_svc.ensure_admin(conn)
     non_admin = conn.execute("SELECT COUNT(*) AS n FROM accounts WHERE role != 'admin'").fetchone()["n"]
     if non_admin and not force:
         clinical = _ensure_demo_clinical(conn)
-        return {"seeded": False, "reason": "已有非管理员账号，跳过账号种子；补齐演示临床资料", "medical": 0, "patients": 0, "clinical": clinical}
+        plans = _ensure_demo_plans(conn)
+        return {"seeded": False, "reason": "已有非管理员账号，跳过账号种子；补齐演示临床资料/计划", "medical": 0, "patients": 0, "clinical": clinical, "plans": plans}
     if non_admin and force:
         # 补齐缺失项，不覆盖已有账号/密码
         now = timeutil.now_iso()
@@ -255,7 +322,8 @@ def seed_demo(conn: sqlite3.Connection, force: bool = False) -> dict:
         med = _insert_demo_medical(conn, admin)
     pat = _insert_demo_patients(conn, admin)
     clinical = _ensure_demo_clinical(conn)
-    return {"seeded": True, "medical": med, "patients": pat, "clinical": clinical}
+    plans = _ensure_demo_plans(conn)
+    return {"seeded": True, "medical": med, "patients": pat, "clinical": clinical, "plans": plans}
 
 
 def reset_database() -> None:
