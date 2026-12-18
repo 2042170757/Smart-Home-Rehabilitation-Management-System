@@ -34,7 +34,7 @@ console.warn = (...args: unknown[]): void => {
 const startedAt = Date.now();
 try {
   const result = await chatCompletion(
-    [{ role: 'user', content: '你好，请回复：小柱在线' }],
+    [{ role: 'user', content: '你好，请回复：家康在线' }],
     { maxTokens: 16, temperature: 0.7 },
   );
   const elapsedMs = Date.now() - startedAt;
@@ -78,7 +78,7 @@ try {
     const capStartedAt = Date.now();
     try {
       const capped = await chatCompletion(
-        [{ role: 'user', content: '你好，请回复：小柱在线' }],
+        [{ role: 'user', content: '你好，请回复：家康在线' }],
         { maxTokens: 8192, temperature: 0.7 },
       );
       console.log(

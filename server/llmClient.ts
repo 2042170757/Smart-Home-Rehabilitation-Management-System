@@ -4,8 +4,6 @@
  * Public API:
  *   chatCompletion()        — non-streaming
  *   streamChatCompletion()  — SSE streaming (async generator)
- *   summarizeSession()      — conversation summarization (throws LLMError)
- *   generateSessionSummary()— legacy wrapper returning null on failure
  *   isConfigured()          — check if API key is set
  *   getConfigSummary()      — non-secret config summary for startup logs
  *   toLLMError()            — normalize unknown errors for clear API/WS responses
@@ -935,64 +933,5 @@ async function* streamChatOnce(
   } finally {
     clearTimeout(overallTimer);
     externalSignal?.removeEventListener('abort', onExternalAbort);
-  }
-}
-
-// ── Higher-level helpers ──
-
-const SUMMARY_SYSTEM_PROMPT = `你是小柱的会话总结助手。请用一段中文总结以下对话的关键信息，重点关注：
-1. 家长提出的问题和担忧
-2. 孩子的症状和身体状况变化
-3. 康复训练的执行情况
-4. 需要跟进的事项
-
-用2-3句话总结，不超过150字。`;
-
-function buildSummaryPrompt(messages: LLMMessage[], patientName: string): LLMMessage[] {
-  return [
-    { role: 'system', content: SUMMARY_SYSTEM_PROMPT },
-    {
-      role: 'user',
-      content: `请总结以下与${patientName}家长的对话：\n\n${messages.map((m) => `${m.role === 'assistant' ? '小柱' : '家长'}：${m.content}`).join('\n')}`,
-    },
-  ];
-}
-
-/**
- * Generate a concise session summary from conversation messages. Throws LLMError on
- * failure so callers (session-summary route) can return an explicit, actionable error.
- */
-export async function summarizeSession(
-  messages: LLMMessage[],
-  patientName: string,
-): Promise<{ summary: string; model: string }> {
-  const result = await chatCompletion(buildSummaryPrompt(messages, patientName), {
-    temperature: 0.3,
-    // 推理模型的 reasoning_content 也占用输出预算：200 极易被推理耗尽而 content 为空；
-    // 提高初始预算，若仍为空则 chatCompletion 会自动扩容重试（1024 → 4096 → 8192）。
-    maxTokens: 1024,
-  });
-  const summary = result.content.trim();
-  if (!summary) {
-    throw new LLMError('LLM_INVALID_RESPONSE', 'LLM 返回了空的会话总结');
-  }
-  return { summary, model: result.model };
-}
-
-/**
- * Legacy helper: returns null instead of throwing (kept for any existing callers).
- * The HTTP route uses summarizeSession() so it can surface explicit errors.
- */
-export async function generateSessionSummary(
-  messages: LLMMessage[],
-  patientName: string,
-): Promise<{ summary: string } | null> {
-  if (!isConfigured()) return null;
-  try {
-    const result = await summarizeSession(messages, patientName);
-    return { summary: result.summary };
-  } catch (err) {
-    console.error('[LLM] Summary generation failed:', toLLMError(err).message);
-    return null;
   }
 }

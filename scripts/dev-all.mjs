@@ -1,8 +1,8 @@
 /**
  * Start the three local services with one command:
- *   - FastAPI data backend :8000 (backend/)
- *   - Node LLM gateway     :8002 (server/)
- *   - Vite parent app      :5175 (src/)
+ *   - FastAPI data/business backend :8000 (backend/)
+ *   - Node LLM gateway              :8002 (server/, internal only)
+ *   - Vite web app                  :5175 (src/)
  *
  * Stop everything with Ctrl+C.  Individual commands still exist for people
  * who prefer three separate terminals.
@@ -111,21 +111,21 @@ function stop(exitCode = 0) {
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
-    console.log('\n正在停止小柱相关服务...');
+    console.log('\n正在停止家康服务...');
     stop(0);
   });
 }
 
-console.log('正在启动小柱服务（FastAPI :8000 / Node LLM :8002 / Vite :5175）...');
+console.log('正在启动家康服务（FastAPI :8000 / Node LLM 网关 :8002 / Vite :5175）...');
 console.log('按 Ctrl+C 可同时停止三个服务。\n');
 
 start('backend', python.command, [
   ...python.prefixArgs,
   '-m',
   'uvicorn',
-  'main:app',
+  'backend.main:app',
   '--app-dir',
-  'backend',
+  '.',
   '--host',
   '127.0.0.1',
   '--port',

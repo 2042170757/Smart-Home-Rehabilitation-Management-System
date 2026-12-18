@@ -15,8 +15,8 @@ export interface PageHeaderProps {
 
 export const PageHeader: React.FC<PageHeaderProps> = ({ title, subtitle, actions, className = '' }) => {
   return (
-    <div className={`flex items-start justify-between mb-6 ${className}`}>
-      <div>
+    <div className={`flex items-start justify-between gap-3 mb-6 ${className}`}>
+      <div className="min-w-0">
         <h1 className="text-[var(--text-2xl)] font-[var(--font-bold)] text-[var(--text-primary)]">
           {title}
         </h1>
@@ -24,7 +24,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ title, subtitle, actions
           <p className="text-[var(--text-sm)] text-[var(--text-tertiary)] mt-1">{subtitle}</p>
         )}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">{actions}</div>}
     </div>
   );
 };

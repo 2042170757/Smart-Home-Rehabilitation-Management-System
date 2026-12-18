@@ -1,15 +1,6 @@
 @import "tailwindcss";
 @import './styles/globals.css';
 
-/*
- * globals.css 已提供：
- *   - CSS reset (*, *::before, *::after { box-sizing; margin; padding })
- *   - body { font-family, font-size, color, background-color }
- *   - 弥散光晕背景 (body::before)
- *
- * 这里只补全 globals.css 未覆盖的根元素设置。
- */
-
 html, body, #root {
   height: 100%;
 }
@@ -18,56 +9,11 @@ html, body, #root {
 .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
 .custom-scrollbar::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
 
-/* Premium parent card style */
-.parent-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border-light);
-  box-shadow: var(--shadow-xl);
-  border-radius: var(--radius-3xl);
-}
-
-/* P2-4: 打卡完成庆祝动画 */
-@keyframes celebrationBounce {
-  0% { transform: scale(0.3); opacity: 0; }
-  50% { transform: scale(1.08); }
-  70% { transform: scale(0.95); }
-  100% { transform: scale(1); opacity: 1; }
-}
-.celebration-bounce {
-  animation: celebrationBounce 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
-}
-@keyframes celebrationEmoji {
-  0%, 100% { transform: translateY(0); }
-  30% { transform: translateY(-12px) scale(1.1); }
-  50% { transform: translateY(-4px); }
-  70% { transform: translateY(-8px); }
-}
-.celebration-emoji {
-  animation: celebrationEmoji 0.8s ease-out forwards;
-}
-
-/* P2-6: 页面切换过渡动画 */
+/* 页面切换过渡 */
 .page-enter {
   animation: fadeSlideIn 0.25s ease-out;
 }
 @keyframes fadeSlideIn {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
-}
-
-/* Chat bubble styles */
-.chat-bubble-bot {
-  background: var(--surface);
-  border: 1px solid var(--border-default);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-xs);
-  border-radius: var(--radius-xl);
-  border-top-left-radius: var(--radius-none);
-}
-.chat-bubble-user {
-  background: linear-gradient(to right, var(--brand-700), var(--brand-800));
-  color: var(--text-inverse);
-  box-shadow: var(--shadow-sm);
-  border-radius: var(--radius-xl);
-  border-top-right-radius: var(--radius-none);
 }

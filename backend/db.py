@@ -1,265 +1,135 @@
-"""SQLite storage helpers and schema bootstrap for the Rehab data backend."""
-
+# -*- coding: utf-8 -*-
+"""SQLite 连接、版本化迁移与旧库备份。Python 为业务与数据的唯一事实源。"""
 from __future__ import annotations
 
 import logging
-import os
+import shutil
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-try:  # imported as ``backend.db``
-    from .common import hash_family_code
-except ImportError:  # imported as a top-level module from ``backend/`` (uvicorn --app-dir backend)
-    from common import hash_family_code  # type: ignore[no-redef]
+from . import config
+from .migrations import MIGRATIONS
+from .timeutil import now_iso, utcnow
 
-logger = logging.getLogger("rehab.db")
+logger = logging.getLogger("jiakang.db")
 
-BASE_DIR = Path(__file__).resolve().parent
-DEFAULT_DB_PATH = BASE_DIR / "data" / "rehab.db"
-# v2: tracking symptoms gained optional brace_* / sleep fields (seed rows from
-# v1 databases are backfilled on startup; SQLite columns are unchanged).
-SCHEMA_VERSION = "2"
-
-SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS meta (
-    key   TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS family_links (
-    patient_id       TEXT PRIMARY KEY,
-    family_code_hash TEXT NOT NULL UNIQUE,
-    display_name     TEXT NOT NULL,
-    sex              TEXT NOT NULL DEFAULT '',
-    age              INTEGER,
-    height_cm        INTEGER,
-    weight_kg        REAL,
-    created_at       TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS assessments (
-    summary_id              TEXT PRIMARY KEY,
-    patient_id              TEXT NOT NULL,
-    patient_name            TEXT,
-    session_id              TEXT NOT NULL DEFAULT '',
-    risk_level              TEXT NOT NULL DEFAULT 'none',
-    risk_label              TEXT NOT NULL DEFAULT '',
-    summary_text            TEXT NOT NULL DEFAULT '',
-    concerns                TEXT NOT NULL DEFAULT '[]',
-    recommendations         TEXT NOT NULL DEFAULT '[]',
-    translated_summary_text TEXT,
-    created_at              TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_assessments_patient_created
-    ON assessments(patient_id, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS plans (
-    plan_id                TEXT PRIMARY KEY,
-    patient_id             TEXT NOT NULL,
-    patient_name           TEXT,
-    therapist_name         TEXT,
-    plan_content           TEXT NOT NULL,
-    status                 TEXT NOT NULL DEFAULT 'pending',
-    translated_plan_content TEXT,
-    created_at             TEXT NOT NULL,
-    updated_at             TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_plans_patient_created
-    ON plans(patient_id, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS tracking (
-    id                  TEXT PRIMARY KEY,
-    patient_id          TEXT NOT NULL,
-    patient_name        TEXT,
-    tracking_date       TEXT NOT NULL,
-    exercises_completed TEXT NOT NULL DEFAULT '[]',
-    total_duration_min  INTEGER NOT NULL DEFAULT 0,
-    symptoms            TEXT NOT NULL DEFAULT '{}',
-    notes               TEXT NOT NULL DEFAULT '',
-    submitted_at        TEXT NOT NULL,
-    UNIQUE(patient_id, tracking_date)
-);
-CREATE INDEX IF NOT EXISTS idx_tracking_patient_date
-    ON tracking(patient_id, tracking_date DESC);
-
-CREATE TABLE IF NOT EXISTS scale_tasks (
-    task_id       TEXT PRIMARY KEY,
-    patient_id    TEXT NOT NULL,
-    patient_name  TEXT,
-    session_id    TEXT NOT NULL,
-    scale_id      TEXT NOT NULL,
-    status        TEXT NOT NULL DEFAULT 'pending',
-    scale_data    TEXT,
-    created_at    TEXT NOT NULL,
-    submitted_at  TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_scale_tasks_patient_status
-    ON scale_tasks(patient_id, status);
-CREATE INDEX IF NOT EXISTS idx_scale_tasks_session
-    ON scale_tasks(session_id);
-
-CREATE TABLE IF NOT EXISTS prescriptions (
-    id          TEXT PRIMARY KEY,
-    patient_id  TEXT NOT NULL,
-    session_id  TEXT,
-    title       TEXT,
-    content     TEXT NOT NULL,
-    status      TEXT NOT NULL DEFAULT 'active',
-    created_by  TEXT,
-    created_at  INTEGER NOT NULL,
-    updated_at  INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_prescriptions_patient_created
-    ON prescriptions(patient_id, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS prescription_feedback (
-    id              TEXT PRIMARY KEY,
-    prescription_id TEXT NOT NULL,
-    patient_id      TEXT NOT NULL,
-    feedback_type   TEXT NOT NULL,
-    content         TEXT,
-    rating          REAL,
-    created_at      TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_prescription_feedback_prescription
-    ON prescription_feedback(prescription_id);
-"""
-
-DATA_TABLES = (
-    "family_links",
-    "assessments",
-    "plans",
-    "tracking",
-    "scale_tasks",
-    "prescriptions",
-    "prescription_feedback",
-)
+_LAST_PREPARED: set[str] = set()
 
 
-def get_db_path() -> Path:
-    """Resolve the SQLite file path.
-
-    Defaults to ``backend/data/rehab.db``.  ``REHAB_DB_PATH`` may override it
-    (absolute, or relative to the backend directory) for tests / demos.
-    """
-    override = (os.environ.get("REHAB_DB_PATH") or "").strip()
-    if override:
-        candidate = Path(override).expanduser()
-        if not candidate.is_absolute():
-            candidate = (BASE_DIR / candidate).resolve()
-        return candidate
-    return DEFAULT_DB_PATH
-
-
-def connect() -> sqlite3.Connection:
-    """Open a fresh autocommit connection (one per request / operation)."""
-    path = get_db_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path), timeout=15.0, isolation_level=None)
+def connect(path: Path | str | None = None) -> sqlite3.Connection:
+    db_file = Path(path) if path is not None else config.db_path()
+    db_file.parent.mkdir(parents=True, exist_ok=True)
+    # FastAPI 的依赖与同步路由可能在线程池的不同线程中执行；每请求独立连接，
+    # 且 SQLite 事务由本应用的显式事务管理；因此关闭 Python 的同线程检查。
+    conn = sqlite3.connect(str(db_file), timeout=15, isolation_level=None, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 10000")
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 
-@contextmanager
-def connection() -> Iterator[sqlite3.Connection]:
-    conn = connect()
+def _table_names(conn: sqlite3.Connection) -> set[str]:
+    return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+
+def _backup_legacy(path: Path) -> None:
+    stamp = utcnow().strftime("%Y%m%d-%H%M%S")
+    backup_dir = path.parent / "legacy"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup = backup_dir / f"rehab-v2-legacy-{stamp}.db"
+    shutil.move(str(path), str(backup))
+    for suffix in ("-wal", "-shm"):
+        src = Path(str(path) + suffix)
+        if src.exists():
+            shutil.move(str(src), str(backup) + suffix)
+    logger.warning("legacy database backed up to %s; a new v3 database will be created", backup)
+
+
+def _apply_migrations(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)"
+    )
+    applied = {r[0] for r in conn.execute("SELECT version FROM schema_migrations")}
+    for version, name, sql in MIGRATIONS:
+        if version in applied:
+            continue
+        stamp = now_iso().replace("'", "''")
+        safe_name = name.replace("'", "''")
+        script = (
+            "BEGIN IMMEDIATE;\n"
+            + sql
+            + f"\nINSERT INTO schema_migrations(version, name, applied_at) VALUES ({int(version)}, '{safe_name}', '{stamp}');\n"
+            + "COMMIT;"
+        )
+        try:
+            conn.executescript(script)
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+        logger.info("applied migration v%s %s", version, name)
+
+
+def prepare_database(path: Path | str | None = None) -> Path:
+    """初始化数据库：旧儿童库整体备份后新建；按版本应用迁移。幂等。"""
+    db_file = Path(path) if path is not None else config.db_path()
+    db_file.parent.mkdir(parents=True, exist_ok=True)
+    if db_file.exists() and db_file.stat().st_size > 0:
+        try:
+            probe = connect(db_file)
+            try:
+                tables = _table_names(probe)
+            finally:
+                probe.close()
+            if tables and "schema_migrations" not in tables:
+                _backup_legacy(db_file)
+        except sqlite3.DatabaseError:
+            stamp = utcnow().strftime("%Y%m%d-%H%M%S")
+            backup = db_file.with_name(f"rehab-corrupt-{stamp}.db")
+            shutil.move(str(db_file), str(backup))
+            logger.warning("unreadable database moved to %s", backup)
+
+    conn = connect(db_file)
     try:
-        yield conn
+        conn.execute("PRAGMA journal_mode = WAL")
+        _apply_migrations(conn)
     finally:
         conn.close()
+    _LAST_PREPARED.add(str(db_file))
+    return db_file
 
 
 @contextmanager
-def immediate_transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    """Write transaction that takes the SQLite write lock up front."""
-    conn.execute("BEGIN IMMEDIATE")
+def transaction(conn: sqlite3.Connection, immediate: bool = False) -> Iterator[sqlite3.Connection]:
+    """显式事务；immediate=True 用于并发去重/唯一 active 等关键写入。"""
+    conn.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
     try:
         yield conn
-    except BaseException:
+        conn.execute("COMMIT")
+    except Exception:
         try:
             conn.execute("ROLLBACK")
         except sqlite3.Error:
             pass
         raise
-    else:
-        conn.execute("COMMIT")
 
 
-def _database_is_empty(conn: sqlite3.Connection) -> bool:
-    for table in DATA_TABLES:
-        count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-        if count:
-            return False
-    return True
-
-
-def init_db() -> bool:
-    """Create tables when missing and seed only a completely empty database.
-
-    Returns True when demo seed data was inserted during this call.  Repeated
-    calls (restarts, concurrent startup) never seed twice thanks to the
-    ``meta.seeded`` marker plus the empty-database check.
-
-    Existing databases created before ``schema_version`` 2 are upgraded in
-    place: only the legacy seed tracking rows get their brace / sleep fields
-    backfilled (see ``seed.upgrade_seed_data``); user data is not touched.
-    """
-    path = get_db_path()
+def get_db() -> Iterator[sqlite3.Connection]:
+    """FastAPI 依赖：每请求一个连接，结束时关闭。"""
     conn = connect()
     try:
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.executescript(SCHEMA_SQL)
-
-        try:  # imported as ``backend.db``
-            from . import seed as seed_module
-        except ImportError:
-            import seed as seed_module  # type: ignore[no-redef]
-
-        seeded_now = False
-        upgraded_rows = 0
-        with immediate_transaction(conn):
-            marker = conn.execute(
-                "SELECT value FROM meta WHERE key = 'seeded'"
-            ).fetchone()
-            if marker is None:
-                if _database_is_empty(conn):
-                    seed_module.seed_database(conn)
-                    seeded_now = True
-                conn.execute(
-                    "INSERT INTO meta (key, value) VALUES ('seeded', '1') "
-                    "ON CONFLICT(key) DO UPDATE SET value = '1'"
-                )
-                conn.execute(
-                    "INSERT INTO meta (key, value) VALUES ('schema_version', ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    (SCHEMA_VERSION,),
-                )
-            else:
-                version_row = conn.execute(
-                    "SELECT value FROM meta WHERE key = 'schema_version'"
-                ).fetchone()
-                current_version = version_row[0] if version_row is not None else None
-                if current_version != SCHEMA_VERSION:
-                    upgraded_rows = seed_module.upgrade_seed_data(conn)
-                    conn.execute(
-                        "INSERT INTO meta (key, value) VALUES ('schema_version', ?) "
-                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                        (SCHEMA_VERSION,),
-                    )
-
-        if seeded_now:
-            logger.info("Seeded demo data into empty database: %s", path)
-        else:
-            logger.info("Database ready: %s", path)
-        if upgraded_rows:
-            logger.info(
-                "Upgraded legacy seed tracking rows with brace/sleep fields: %s row(s)",
-                upgraded_rows,
-            )
-        return seeded_now
+        yield conn
     finally:
         conn.close()
+
+
+def row_to_dict(row: sqlite3.Row | None) -> dict | None:
+    return dict(row) if row is not None else None
+
+
+def rows_to_dicts(rows: list[sqlite3.Row]) -> list[dict]:
+    return [dict(r) for r in rows]

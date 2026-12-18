@@ -1,19 +1,95 @@
 # 家康 · 家庭康复智能管理系统
 
-> 基于 LLM 的全龄家庭康复智能管理系统：把康复计划、执行反馈、障碍驱动跟进、阶段画像与计划版本迭代连成可追溯的闭环。
+> 基于 LLM 的全龄家庭康复智能管理系统：把账号审核与档案、临床资料、计划审核、执行反馈、障碍驱动跟进、阶段画像与计划版本迭代连成可追溯的闭环。
 
-> **改造状态（2026-12-19）**：已确认改造方案并完成 S0 文档基线；当前 `main` 的可运行代码仍是旧「小柱 / 儿童脊柱」家长端，正按切片替换。**S1（账号与档案底座）完成后，本 README 会更新为可运行的新系统说明与演示账号。** 过渡期内请以《改造总体方案》和《需求分析报告 V1.1》为准，不要把旧系统中的儿童脊柱页面/量表/家庭码当作新系统能力。
+## 改造进度（2026-12-19）
 
-## 已确认的目标口径
+- **S0 文档基线已完成**：需求分析报告、实施计划、任务跟踪表、改造总体方案、预览 PDF 与 README 已按确认口径修订并推送。
+- **P0 切片 1 已完成**：账号注册审核、内置管理员、登录会话与限流、三类角色与对象级权限、患者档案、提醒偏好版本化、审计；家康品牌壳与患者/医护/管理员页面已替换旧儿童脊柱前端。
+- 仍按切片推进：切片 2 临床资料 → 3 LLM 网关 → 4 计划审核 → 5 执行反馈 → 6 规则跟进消息 → 7 阶段画像迭代 → 8 P0 验收 → P1。当前页面中未开放的能力均明确标注“后续切片”，不会伪装成已完成。
+- 旧「小柱 / 儿童脊柱」家长端、家庭码、量表/打卡/处方、旧接口与旧测试已移除；旧软著等历史材料保留不参与运行。
+
+## 已确认口径
 
 - **三类账号**：患者/家属共用一个患者端账号（一个账号对应一位患者）；医生与护理人员共用「医护」角色、多个医护账号权限相同；管理员为系统内置账号。
-- 患者/家属与医护**自助注册，管理员审核通过后才能登录**；家庭码舍弃；旧儿童脊柱业务（小柱对话、脊柱筛查、SRS-22、支具/睡眠打卡）全部移除。
-- 医护可查看/处理**全部患者**；不做多对多授权、家属代办授权、医护个人分管；反馈可选「患者本人/家属代填」。
+- 患者/家属与医护**自助注册，管理员审核通过后才能登录**；家庭码舍弃。
+- 医护可查看/处理**全部患者**；不做多对多授权、家属代办授权、医护个人分管；反馈可选「患者本人/家属代填」（随反馈切片开放）。
 - 计划保留**提交 → 审核**两步；允许同一医护账号审核，但必须显式确认、内容冻结并写审计。
 - 管理员只负责**账号管理 + 系统配置**，不访问临床资料、不审核计划、不处理跟进。
 - 先完成 **P0 核心闭环**，再推进 P1；无硬性期限，质量优先。
 - LLM：真实 DeepSeek + 规则/模板降级；自动化测试用 mock；不做自由聊天/Ollama。
-- 保留并升级现有技术栈：React 19 + Vite + Tailwind、FastAPI + SQLite、Node 内部 LLM 网关。
+- 保留现有技术栈渐进改造：React 19 + Vite + Tailwind、FastAPI + SQLite、Node 内部 LLM 网关。
+
+## 快速开始
+
+前置：Node.js ≥ 20.19、Python ≥ 3.10（带 FastAPI/uvicorn/pytest/httpx）、可访问 DeepSeek API 的 Key（仅切片 3 之后的真实 LLM 功能需要）。
+
+```bash
+npm install
+python -m pip install -r backend/requirements.txt
+npm run dev:all
+```
+
+- 前端：http://localhost:5175
+- Python 数据/业务后端：http://localhost:8000（健康检查 `/api/health`，Swagger `/api/docs`）
+- Node LLM 网关：http://localhost:8002（切片 1 为占位健康服务，旧聊天/WS 接口已移除；切片 3 启用内部结构化接口；当前前端不依赖）
+- 重置演示数据（会先备份旧库到 `backend/data/legacy/`）：`npm run seed:reset`（建议先停服务）
+
+### 演示账号（合成，仅本地演示）
+
+| 角色 | 用户名 | 初始密码 | 说明 |
+|---|---|---|---|
+| 管理员（内置） | `admin` | `Admin@123456` | 账号审核/启停/重置；环境变量 `ADMIN_INITIAL_PASSWORD` 可覆盖初始密码 |
+| 医护 | `medical_zhang`（张医生）、`medical_wang`（王护士） | `Medical@123` | 已通过；可查看全部患者 |
+| 医护（待审核） | `medical_li`（李医生） | `Medical@123` | 登录前需管理员审核 |
+| 患者 / 家属 | `patient_chen`（陈建国）、`patient_lin`（林晓雯）、`patient_zhou`（周明远） | `Patient@123` | 已通过、档案完整；患者与家属共用账号 |
+| 患者 / 家属（待审核） | `patient_wu`（吴女士） | `Patient@123` | 登录前需管理员审核 |
+
+> 登录页在开发环境会显示“本地演示账号”快捷填充；生产构建不显示。演示账号仅用于本地评审，不包含真实个人信息。首次启动若库中只有管理员，`REHAB_AUTO_SEED` 默认会写入这些演示账号。
+
+### 当前可体验流程（切片 1）
+
+1. `/register` 选择「患者/家属」或「医护」自助注册 → 进入待审核页；
+2. `/login` 用 `admin` 登录 → `/admin/accounts` 审核通过/拒绝申请（也可停用/启用/重置临时密码/查看账号审计）；
+3. 患者/家属审核通过后登录 → 首次进入 `/app/profile` 补全档案（姓名、性别、出生日期、联系方式、健康概况、康复注意事项）→ 保存提醒偏好（每次保存生成新版本）→ `/app/home`；
+4. 医护审核通过后登录 → `/workbench` → `/workbench/patients` 查看全部患者 → 档案详情与协助编辑；
+5. 管理员停用账号后旧会话立即失效；重置密码返回一次性临时密码；越权访问会被后端拒绝并重定向到各自入口。
+
+尚未实现（后续切片）：临床评估/参考方案、资料完整性、计划草案/审核/任务、患者反馈、规则跟进/消息、阶段快照/AI 分析。
+
+## 测试与验证
+
+```bash
+npm run build                 # TypeScript + Vite 生产构建
+npm run lint                  # ESLint（0 error）
+npm run test:api              # 后端 pytest（切片 1：15 项，临时 SQLite）
+npm test                      # Vitest（服务端 LLM 客户端基线测试 + 前端纯函数/展示测试，83 项）
+npm run test:e2e              # 隔离后端/Vite + 本机 Chrome/Edge 真实点击，切片 1：30 项检查
+```
+
+`npm run test:e2e` 不依赖已启动的服务：会启动临时端口（默认 API 8013 / Web 5177）、临时 SQLite 与 mock 数据，不污染默认库；可用 `E2E_API_PORT`、`E2E_WEB_PORT`、`CHROME_PATH` 覆盖。截图输出到 `.work/e2e/`（不入库）。当前 E2E 覆盖：注册→待审核被拒登录→管理员通过→患者登录补全档案/偏好→首页；医护注册/通过/登录→查看与编辑患者档案；管理员停用/启用/重置密码/拒绝；三类角色越权重定向；390×844 手机视口无横向滚动；无 pageerror/console error。
+
+> 切片 2 起，每片都必须重新跑上述门禁 + 该切片新增的浏览器点击路径；上一片未通过不进入下一片。
+
+## 当前架构
+
+```
+React 19 + Vite + Tailwind（:5175）
+        │ 同源 /api（HttpOnly 会话 Cookie）
+        ▼
+FastAPI + SQLite（:8000，唯一业务事实源）
+  账号/注册审核/会话/限流 · 三类角色与对象级权限 · 患者档案 · 提醒偏好版本 · 审计
+  （后续切片：临床/计划/反馈/规则/消息/快照/LLM 编排）
+        │ 内部 HTTP（x-internal-token，切片 3 起）
+        ▼
+Node LLM 网关（:8002）
+  plan-draft / stage-analysis / adjustment-draft（P1：care-suggestion / action-tip）
+```
+
+- **认证**：用户名 + PBKDF2-HMAC-SHA256（24 万次、随机盐）；HttpOnly + SameSite=Lax 会话 Cookie；空闲 30 分钟滑动过期、最长 12 小时；停用/改密/重置撤销会话；登录失败 5 次/10 分钟限流。
+- **权限**：患者/家属仅 `/api/patient/*` 且只访问本人；医护仅 `/api/medical/*` 可访问全部患者；管理员仅 `/api/admin/*` 账号与账号/配置审计（不含临床正文）。未登录 401、越权 403；`/api/patient/*` 患者 ID 从会话推导。
+- **审计**：`audit_logs` 只追加（SQLite 触发器禁 UPDATE/DELETE）；记录操作者、角色、动作、对象、前后摘要、原因、请求 ID、IP、时间；管理员审计接口仅返回账号/认证类记录。
+- **数据**：SQLite `schema_migrations` 版本化；切片 1 为 v3（accounts/sessions/patients/patient_preference_versions/audit_logs）；旧儿童库启动时自动备份到 `backend/data/legacy/rehab-v2-legacy-*.db` 后新建。
 
 ## 交付与执行文档
 
@@ -25,46 +101,10 @@
 | [任务跟踪表](<交付文档/03_Sprint任务跟踪表.xlsx>) | 任务看板、需求追踪、验收检查表、风险登记、度量看板（公式自动汇总） |
 | `交付文档/预览PDF/` | 需求报告与实施计划的只读预览 PDF |
 
-## 目标架构
-
-```
-React 19 + Vite + Tailwind（:5175）
-        │ 同源 /api（HttpOnly 会话）
-        ▼
-FastAPI + SQLite（:8000，唯一业务事实源）
-  账号/审核/会话/RBAC · 患者档案/提醒偏好 · 临床资料/计划版本/审核
-  任务实例/三态反馈 · 规则跟进/站内消息 · 不可变快照/证据校验
-  内置异步巡检（任务补生成、提醒、无反馈核实、周期评估）
-        │ 服务端内部 HTTP（x-internal-token）
-        ▼
-Node LLM 网关（:8002，复用既有 DeepSeek 客户端）
-  plan-draft / stage-analysis / adjustment-draft（P1：care-suggestion / action-tip）
-  提示版本化 · 严格 Schema · 超时/重试/降级；不直接暴露浏览器
-```
-
-## 快速开始（过渡期）
-
-前置：Node.js ≥ 20.19、Python ≥ 3.10、DeepSeek API Key（仅真实 smoke 时需要）。
-
-```bash
-npm install
-python -m pip install -r backend/requirements.txt
-npm run dev:all
-```
-
-- 前端：http://localhost:5175
-- Python 数据/业务后端：http://localhost:8000
-- Node LLM 网关：http://localhost:8002
-- 健康检查：`/api/health`、`/health`
-
-> 过渡期内 `dev:all` 启动的仍是旧版页面；S1 将替换为「家康」登录/注册/待审核/管理员审核与患者/医护基础首页。演示账号、数据重置命令与新测试命令将在 S1 完成后更新。
-
-## 实施路线（每切片：测试 + 浏览器点击 + 中文 commit + push）
+## 后续切片（摘要）
 
 | 切片 | 内容 |
 |---|---|
-| 0 | 文档基线、需求/实施计划/任务跟踪表口径修订、方案与 README 入库 |
-| 1 | 账号注册审核、内置管理员、会话/限流、三类角色权限、患者档案、提醒偏好；家康品牌壳；移除旧儿童业务 |
 | 2–3 | 临床评估/参考方案/资料完整性；Node 结构化 LLM 网关、提示版本、调用审计与降级 |
 | 4 | 计划版本、人工/AI 草案、提交冻结、审核生效、任务实例、差异/历史、患者当前计划 |
 | 5 | 任务三态反馈、标签、本人/家属代填、更正/补录、不适上报、历史回放 |
@@ -81,20 +121,10 @@ npm run dev:all
 - 默认只使用合成数据；不保存原始视频/不默认录制；密钥只放服务端环境变量；日志与导出脱敏；提醒遵守偏好、免打扰与频次。
 - 管理员不访问临床数据；患者/家属仅访本人；医护可访全部患者；所有关键动作写追加式审计。
 
-## 当前基线测试（旧业务，将在 S1 随旧代码移除并替换）
-
-```bash
-npm test                 # 旧基线：9 文件 141 测试
-python backend/smoke_test.py --port 8010
-npm run test:ui          # 需先启动服务；旧版只读 UI 冒烟 6/6
-```
-
 ## 相关路径
 
-- `src/`：前端（S1 起替换为角色化页面）
-- `backend/`：FastAPI + SQLite（S1 起重构为领域模块与 pytest 测试）
-- `server/`：Node LLM 网关（S2/S3 起改为内部结构化接口）
+- `src/`：前端（`pages/auth`、`pages/patient`、`pages/medical`、`pages/admin`、`stores`、`services`、`lib`、`components`）
+- `backend/`：FastAPI + SQLite（`app.py`、`db.py`、`migrations.py`、`services/`、`routers/`、`tests/`、`seed.py`）；详见 [backend/README.md](backend/README.md)
+- `server/`：Node LLM 网关（切片 3 改造为内部结构化接口；当前保留旧 LLM 客户端测试）
 - `交付文档/`：需求、实施计划、任务跟踪表、改造方案与预览 PDF
-- `scripts/`：dev-all / backend / UI 冒烟等启动与验证脚本
-
-> 旧儿童脊柱家长端的历史材料（含软著文档）保留为历史交付物，不参与新系统运行与演示。
+- `scripts/`：`dev-all` / `run-backend` / `e2e` / `python-runtime`

@@ -1,4 +1,4 @@
-/** Run the FastAPI data backend on :8000 from any working directory. */
+/** Run the FastAPI data/business backend on :8000 from any working directory. */
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { findPython, pythonInstallHint } from './python-runtime.mjs';
@@ -18,9 +18,9 @@ const child = spawn(
     ...python.prefixArgs,
     '-m',
     'uvicorn',
-    'main:app',
+    'backend.main:app',
     '--app-dir',
-    'backend',
+    '.',
     '--host',
     '127.0.0.1',
     '--port',

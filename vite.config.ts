@@ -3,6 +3,9 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 
+const apiTarget = process.env.VITE_API_TARGET || 'http://127.0.0.1:8000'
+const port = Number(process.env.VITE_PORT || 5175)
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -11,17 +14,22 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5175,
+    port,
     strictPort: true,
     proxy: {
-      // /api/chatbot 必须在 /api/integration 之前（Vite 从上到下匹配）
-      '/api/chatbot': {
-        target: 'http://localhost:8002',  // LLM + WebSocket 仍在 Node
+      // 所有业务 API 统一走 Python（唯一数据源）；Node LLM 网关仅由 Python 内部调用。
+      '/api': {
+        target: apiTarget,
         changeOrigin: true,
-        ws: true,
       },
-      '/api/integration': {
-        target: 'http://localhost:8000',  // 所有 CRUD 数据走 Python（唯一数据源）
+    },
+  },
+  preview: {
+    port: Number(process.env.VITE_PREVIEW_PORT || 4175),
+    strictPort: true,
+    proxy: {
+      '/api': {
+        target: apiTarget,
         changeOrigin: true,
       },
     },

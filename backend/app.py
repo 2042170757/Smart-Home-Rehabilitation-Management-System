@@ -1,0 +1,81 @@
+# -*- coding: utf-8 -*-
+"""FastAPI 应用工厂：初始化数据库/内置管理员/演示种子、统一错误、请求 ID 与路由。"""
+from __future__ import annotations
+
+import logging
+import uuid
+
+from fastapi import FastAPI, Request
+
+from . import config, db, timeutil
+from .db import get_db  # noqa: F401  (re-export for tests)
+from .errors import install_error_handlers
+from .routers import admin, auth, medical, patient
+from .services.accounts import LoginRateLimiter, ensure_admin
+
+logger = logging.getLogger("jiakang")
+
+
+def create_app() -> FastAPI:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    db.prepare_database()
+    conn = db.connect()
+    try:
+        ensure_admin(conn)
+        if config.auto_seed():
+            from .seed import seed_demo
+
+            try:
+                result = seed_demo(conn)
+                if result.get("seeded"):
+                    logger.info("demo seed applied: %s", result)
+            except Exception:  # 种子失败不阻断服务启动，但记录错误
+                logger.exception("demo seed failed")
+    finally:
+        conn.close()
+
+    app = FastAPI(
+        title="家康 · 家庭康复智能管理系统",
+        description="基于 LLM 的家庭康复智能管理系统后端（P0 切片 1：账号审核、角色权限与患者档案）",
+        version="1.1.0",
+        docs_url="/api/docs",
+        redoc_url=None,
+        openapi_url="/api/openapi.json",
+    )
+    app.state.login_limiter = LoginRateLimiter()
+
+    @app.middleware("http")
+    async def request_id_middleware(request: Request, call_next):
+        request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
+        request.state.request_id = request_id
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        return response
+
+    install_error_handlers(app)
+    app.include_router(auth.router)
+    app.include_router(admin.router)
+    app.include_router(patient.router)
+    app.include_router(medical.router)
+
+    @app.get("/api/health", tags=["system"])
+    def health():
+        return {
+            "status": "ok",
+            "service": "jiakang-backend",
+            "version": "1.1.0",
+            "slice": "P0-1",
+            "time": timeutil.now_iso(),
+        }
+
+    @app.get("/", include_in_schema=False)
+    def root():
+        return {
+            "name": "家康 · 家庭康复智能管理系统",
+            "status": "running",
+            "health": "/api/health",
+            "docs": "/api/docs",
+            "note": "P0 切片 1：账号注册审核、角色权限、患者档案与提醒偏好；临床/计划/反馈等后续切片接入。",
+        }
+
+    return app

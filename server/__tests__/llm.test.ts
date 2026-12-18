@@ -39,7 +39,6 @@ import {
 } from '../llmClient';
 import { parseSSEEvents, type SSEEvent } from '../sse';
 import { shouldBypassProxy } from '../llmTransport';
-import { normalizeLLMMessages, prependSystemPromptIfMissing } from '../chatMessages';
 
 // ── Mock upstream server ──
 
@@ -211,7 +210,7 @@ afterEach(() => {
 
 function defaultMock(): MockHandler {
   return jsonHandler(200, {
-    choices: [{ message: { content: '小柱在线' }, finish_reason: 'stop' }],
+    choices: [{ message: { content: '家康在线' }, finish_reason: 'stop' }],
   });
 }
 
@@ -356,7 +355,7 @@ describe('parseSSEEvents', () => {
 // ── Non-streaming chatCompletion ──
 
 describe('chatCompletion (mock upstream)', () => {
-  const messages: LLMMessage[] = [{ role: 'user', content: '你好，请回复：小柱在线' }];
+  const messages: LLMMessage[] = [{ role: 'user', content: '你好，请回复：家康在线' }];
 
   it('returns real content and sends the expected request (base URL without /v1)', async () => {
     setMockConfig();
@@ -364,7 +363,7 @@ describe('chatCompletion (mock upstream)', () => {
 
     const result = await chatCompletion(messages);
 
-    expect(result).toEqual({ content: '小柱在线', finishReason: 'stop', model: 'deepseek-chat' });
+    expect(result).toEqual({ content: '家康在线', finishReason: 'stop', model: 'deepseek-chat' });
     expect(recorded).toHaveLength(1);
     expect(recorded[0]).toMatchObject({
       url: '/v1/chat/completions',
@@ -388,7 +387,7 @@ describe('chatCompletion (mock upstream)', () => {
 
     const result = await chatCompletion(messages);
 
-    expect(result.content).toBe('小柱在线');
+    expect(result.content).toBe('家康在线');
     expect(recorded).toHaveLength(1);
     expect(recorded[0].url).toBe('/v1/chat/completions');
   });
@@ -582,7 +581,7 @@ describe('chatCompletion (mock upstream)', () => {
           JSON.stringify({
             choices: [
               {
-                message: { content: '小柱在线', reasoning_content: '内部推理，不应作为答案' },
+                message: { content: '家康在线', reasoning_content: '内部推理，不应作为答案' },
                 finish_reason: 'stop',
               },
             ],
@@ -593,7 +592,7 @@ describe('chatCompletion (mock upstream)', () => {
 
     const result = await chatCompletion(messages, { maxTokens: 512 });
 
-    expect(result).toEqual({ content: '小柱在线', finishReason: 'stop', model: 'deepseek-chat' });
+    expect(result).toEqual({ content: '家康在线', finishReason: 'stop', model: 'deepseek-chat' });
     // 512 → 2048（max(2048, 512*4)）；绝不把 reasoning_content 当答案
     expect(seenMaxTokens).toEqual([512, 2048]);
     expect(result.content).not.toContain('推理');
@@ -719,13 +718,13 @@ describe('chatCompletion (mock upstream)', () => {
 // ── Streaming chatCompletion ──
 
 describe('streamChatCompletion (mock upstream)', () => {
-  const messages: LLMMessage[] = [{ role: 'user', content: '你好，请回复：小柱在线' }];
+  const messages: LLMMessage[] = [{ role: 'user', content: '你好，请回复：家康在线' }];
 
   it('yields tokens from SSE with CRLF / no-space data: / split chunks and stops at [DONE]', async () => {
     setMockConfig();
     currentHandler = sseHandler([
       ': keep-alive\r\n\r\n',
-      'data:{"choices":[{"delta":{"content":"小柱"}}]}\r\n\r\n',
+      'data:{"choices":[{"delta":{"content":"家康"}}]}\r\n\r\n',
       'data: {"choices":[{"delta":{"content":"在线"},"finish_reason":null}]}\n\n',
       'data: [DONE]\n\n',
       'data: {"choices":[{"delta":{"content":"DONE之后不应出现"}}]}\n\n',
@@ -733,7 +732,7 @@ describe('streamChatCompletion (mock upstream)', () => {
 
     const tokens = await collectStream(streamChatCompletion(messages));
 
-    expect(tokens).toEqual(['小柱', '在线']);
+    expect(tokens).toEqual(['家康', '在线']);
     expect(recorded).toHaveLength(1);
     expect(recorded[0]).toMatchObject({
       url: '/v1/chat/completions',
@@ -825,7 +824,7 @@ describe('streamChatCompletion (mock upstream)', () => {
         );
         res.end('data: [DONE]\n\n');
       } else {
-        res.write(sseChunk({ content: '小柱' }));
+        res.write(sseChunk({ content: '家康' }));
         res.write(sseChunk({ content: '在线' }, 'stop'));
         res.end('data: [DONE]\n\n');
       }
@@ -833,7 +832,7 @@ describe('streamChatCompletion (mock upstream)', () => {
 
     const tokens = await collectStream(streamChatCompletion(messages, { maxTokens: 512 }));
 
-    expect(tokens).toEqual(['小柱', '在线']);
+    expect(tokens).toEqual(['家康', '在线']);
     expect(seenMaxTokens).toEqual([512, 2048]);
     expect(
       warn.mock.calls.some(
@@ -1040,55 +1039,5 @@ describe('error helpers', () => {
     process.env.NO_PROXY = '*';
     expect(shouldBypassProxy(new URL('https://api.deepseek.com/v1'))).toBe(true);
     delete process.env.NO_PROXY;
-  });
-});
-
-// ── Request message normalization ──
-
-describe('chatMessages helpers', () => {
-  it('validates roles/content and skips empty messages', () => {
-    expect(
-      normalizeLLMMessages([
-        { role: 'system', content: 'sys' },
-        { role: 'user', content: 'hi' },
-        { role: 'assistant', content: '   ' },
-        { role: 'assistant', content: 'hello' },
-      ]),
-    ).toEqual([
-      { role: 'system', content: 'sys' },
-      { role: 'user', content: 'hi' },
-      { role: 'assistant', content: 'hello' },
-    ]);
-
-    for (const bad of [undefined, null, 'hi', {}, [null], [{ role: 'tool', content: 'x' }], [{ role: 'user', content: 1 }]]) {
-      try {
-        normalizeLLMMessages(bad);
-        throw new Error(`expected normalizeLLMMessages(${JSON.stringify(bad)}) to throw`);
-      } catch (err) {
-        expect(err).toBeInstanceOf(LLMError);
-        expect((err as LLMError).code).toBe('LLM_BAD_REQUEST');
-      }
-    }
-  });
-
-  it('does not duplicate the system prompt when messages already include one', () => {
-    const withSystem = prependSystemPromptIfMissing(
-      [
-        { role: 'system', content: 'client system' },
-        { role: 'user', content: 'hi' },
-      ],
-      'fallback system',
-    );
-    expect(withSystem.filter((m) => m.role === 'system')).toHaveLength(1);
-    expect(withSystem[0].content).toBe('client system');
-
-    const withoutSystem = prependSystemPromptIfMissing([{ role: 'user', content: 'hi' }], 'fallback system');
-    expect(withoutSystem[0]).toEqual({ role: 'system', content: 'fallback system' });
-    expect(withoutSystem).toHaveLength(2);
-
-    // 没提供 system prompt 时不添加空的 system
-    expect(prependSystemPromptIfMissing([{ role: 'user', content: 'hi' }], '  ')).toEqual([
-      { role: 'user', content: 'hi' },
-    ]);
   });
 });

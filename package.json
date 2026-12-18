@@ -10,7 +10,10 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:ui": "node scripts/ui-smoke.mjs",
+    "test:api": "python -m pytest backend/tests -q",
+    "test:e2e": "node scripts/e2e.mjs",
+    "seed": "python backend/seed.py",
+    "seed:reset": "python backend/seed.py --reset",
     "preview": "vite preview",
     "server": "tsx server/index.ts"
   },
