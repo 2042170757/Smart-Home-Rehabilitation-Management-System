@@ -7,6 +7,14 @@ import type {
   PlanReviewPayload,
 } from '../types/plans';
 import type {
+  FeedbackBackfillPayload,
+  FeedbackCorrectPayload,
+  FeedbackCreatePayload,
+  FeedbackHistoryResponse,
+  FeedbackMutationResponse,
+  FollowupListResponse,
+} from '../types/feedback';
+import type {
   Account,
   AdminAccount,
   AdminOverview,
@@ -55,6 +63,17 @@ export const patientApi = {
     }),
   clinical: () => apiRequest<PatientClinicalResponse>('/patient/clinical'),
   plan: () => apiRequest<PatientPlanResponse>('/patient/plan'),
+  createFeedback: (instanceId: number, payload: FeedbackCreatePayload) =>
+    apiRequest<FeedbackMutationResponse>(`/patient/task-instances/${instanceId}/feedback`, {
+      method: 'POST',
+      body: payload,
+    }),
+  correctFeedback: (feedbackId: number, payload: FeedbackCorrectPayload & { reporter: 'self' | 'family' }) =>
+    apiRequest<FeedbackMutationResponse>(`/patient/feedback/${feedbackId}`, {
+      method: 'PUT',
+      body: payload,
+    }),
+  history: (days = 14) => apiRequest<FeedbackHistoryResponse>(`/patient/history?days=${days}`),
 };
 
 export const adminApi = {
@@ -140,6 +159,27 @@ export const medicalApi = {
   rejectPlan: (planId: number, payload: PlanReviewPayload) =>
     apiRequest<{ message: string; plan: PlanDetail }>(`/medical/plans/${planId}/reject`, {
       method: 'POST',
+      body: payload,
+    }),
+  feedbackHistory: (patientId: number, days = 14) =>
+    apiRequest<FeedbackHistoryResponse>(`/medical/patients/${patientId}/feedback-history?days=${days}`),
+  followups: (params: { status?: string; priority?: string; patient_id?: number; limit?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.priority) query.set('priority', params.priority);
+    if (params.patient_id != null) query.set('patient_id', String(params.patient_id));
+    if (params.limit != null) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    return apiRequest<FollowupListResponse>(`/medical/followups${qs ? `?${qs}` : ''}`);
+  },
+  backfillFeedback: (instanceId: number, payload: FeedbackBackfillPayload) =>
+    apiRequest<FeedbackMutationResponse>(`/medical/task-instances/${instanceId}/feedback`, {
+      method: 'POST',
+      body: payload,
+    }),
+  correctFeedbackMedical: (feedbackId: number, payload: FeedbackCorrectPayload) =>
+    apiRequest<FeedbackMutationResponse>(`/medical/feedback/${feedbackId}`, {
+      method: 'PUT',
       body: payload,
     }),
 };

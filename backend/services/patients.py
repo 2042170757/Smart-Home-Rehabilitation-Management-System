@@ -363,7 +363,7 @@ def patient_home(conn: sqlite3.Connection, account: sqlite3.Row) -> dict:
             "active_plan_id": int(active_plan["id"]) if active_plan is not None else None,
             "active_plan_version_no": int(active_plan["version_no"]) if active_plan is not None else None,
         },
-        "notice": "当前已开放：账号与档案、评估与参考方案、康复计划与今日任务；任务反馈、更正与消息将在后续切片接入。",
+        "notice": "当前已开放：账号与档案、评估与参考方案、康复计划与今日任务、任务反馈（24 小时更正）与执行记录；规则跟进与站内消息将在后续切片接入。",
     }
 
 
@@ -371,9 +371,21 @@ def medical_home(conn: sqlite3.Connection, account: sqlite3.Row) -> dict:
     patient_count = conn.execute(
         "SELECT COUNT(*) AS n FROM patients p JOIN accounts a ON a.id = p.account_id WHERE a.status IN ('active', 'disabled')"
     ).fetchone()["n"]
+    pending_reviews = conn.execute("SELECT COUNT(*) AS n FROM plan_versions WHERE status = 'pending_review'").fetchone()["n"]
+    followup_counts = conn.execute(
+        """
+        SELECT SUM(CASE WHEN status IN ('open', 'in_progress') THEN 1 ELSE 0 END) AS open_total,
+               SUM(CASE WHEN status IN ('open', 'in_progress') AND priority = 'high' THEN 1 ELSE 0 END) AS high_open
+        FROM followups
+        """
+    ).fetchone()
     return {
         "account": account_public(account),
         "patient_count": int(patient_count),
-        "todo": {"pending_reviews": 0, "pending_followups": 0, "high_priority_followups": 0},
-        "notice": "当前已开放：患者档案、临床评估与参考方案、资料完整性检查；计划草案/审核、反馈与跟进将在后续切片接入。",
+        "todo": {
+            "pending_reviews": int(pending_reviews),
+            "pending_followups": int(followup_counts["open_total"] or 0),
+            "high_priority_followups": int(followup_counts["high_open"] or 0),
+        },
+        "notice": "当前已开放：患者档案、临床评估与参考方案、资料完整性、计划草案/审核、任务反馈与不适高优跟进；规则跟进、消息与阶段分析将在后续切片接入。",
     }

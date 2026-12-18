@@ -500,6 +500,84 @@ async function main() {
     check('患者首页今日任务与当前计划状态同步', (await patient.getByText(/项待执行/).count()) > 0);
     await patient.screenshot({ path: path.join(ARTIFACT_DIR, '12g-patient-home-plan.png'), fullPage: true });
 
+    // 14b. 患者三态反馈（部分完成 + 身体不适）→ 立即高优跟进 → 24h 内更正 → 执行记录回放
+    await gotoAndSettle(patient, '/app/plan');
+    await waitForText(patient, '我的康复计划');
+    await patient.getByRole('button', { name: '填写反馈' }).first().click();
+    await waitForText(patient, '填写任务反馈');
+    await patient.getByRole('radio', { name: /部分完成/ }).check();
+    await patient.getByRole('checkbox', { name: '身体不适' }).check();
+    await patient.getByLabel(/补充说明/).fill('训练后右膝内侧持续酸胀约 20 分钟，休息后稍有缓解。');
+    await patient.getByRole('button', { name: '提交反馈' }).click();
+    await waitForText(patient, '反馈已提交');
+    await waitForText(patient, /身体不适已进入医护高优跟进/);
+    check('患者提交部分完成+身体不适反馈，立即进入医护高优跟进', (await patient.getByText('部分完成').count()) > 0 && (await patient.getByText(/身体不适已进入医护高优跟进/).count()) > 0);
+    await patient.screenshot({ path: path.join(ARTIFACT_DIR, '14a-patient-feedback-discomfort.png'), fullPage: true });
+
+    await patient.getByRole('button', { name: /更正反馈/ }).first().click();
+    await waitForText(patient, '更正任务反馈');
+    await patient.getByLabel(/补充说明/).fill('训练后右膝内侧持续酸胀约 20 分钟，已停止训练并联系医护，休息后稍有缓解。');
+    await patient.getByLabel(/更正原因/).fill('补充不适处理与持续时间');
+    await patient.getByRole('button', { name: '保存更正' }).click();
+    await waitForText(patient, '反馈更正已保存');
+    await waitForText(patient, '第 2 版');
+    check('患者 24 小时内更正反馈，生成第 2 版并保留原版本', (await patient.getByText('第 2 版').count()) > 0);
+    await patient.screenshot({ path: path.join(ARTIFACT_DIR, '14b-patient-feedback-corrected.png'), fullPage: true });
+
+    await patient.getByRole('link', { name: /查看执行记录与更正历史/ }).click();
+    await patient.waitForURL('**/app/history', { timeout: 10000 });
+    await waitForText(patient, '执行记录');
+    await waitForText(patient, '查看更正历史（2 版）');
+    await patient.getByText('查看更正历史（2 版）').click();
+    await waitForText(patient, /第 1 版 · 部分完成/);
+    await waitForText(patient, /第 2 版 · 部分完成/);
+    check('执行记录回放：保留反馈第 1/2 版、更正原因与时间', (await patient.getByText(/补充不适处理与持续时间/).count()) > 0);
+    await patient.screenshot({ path: path.join(ARTIFACT_DIR, '14c-patient-history.png'), fullPage: true });
+
+    // 14c. 医护查看高优不适跟进、更正反馈并补录另一条任务反馈
+    const e2ePatientId = new URL(medical.url()).pathname.split('/')[3];
+    await gotoAndSettle(medical, `/workbench/patients/${e2ePatientId}`);
+    await waitForText(medical, '患者档案');
+    await medical.getByRole('link', { name: '进入执行反馈与跟进' }).click();
+    await medical.waitForURL('**/workbench/patients/*/feedback', { timeout: 10000 });
+    await waitForText(medical, '执行反馈与不适跟进');
+    await waitForText(medical, '身体不适高优跟进');
+    await waitForText(medical, /1 条待处理/);
+    await waitForText(medical, '训练后右膝内侧持续酸胀');
+    check('医护端看到身体不适高优跟进与患者反馈内容', (await medical.getByText('身体不适高优跟进').count()) > 0 && (await medical.getByText(/1 条待处理/).count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '14d-medical-feedback-followup.png'), fullPage: true });
+
+    await gotoAndSettle(medical, '/workbench');
+    await waitForText(medical, '高优先级不适跟进');
+    await waitForText(medical, '1 条');
+    check('医护工作台同步高优不适跟进数量', (await medical.getByText('1 条').count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '14e-medical-home-followups.png'), fullPage: true });
+
+    await gotoAndSettle(medical, `/workbench/patients/${e2ePatientId}/feedback`);
+    await waitForText(medical, '任务反馈记录');
+    await medical.getByRole('button', { name: /更正反馈/ }).first().click();
+    await waitForText(medical, '更正任务反馈');
+    await medical.getByLabel(/补充说明/).fill('训练后右膝内侧持续酸胀约 20 分钟，已停止训练并联系医护；电话复核时酸胀较前缓解。');
+    await medical.getByLabel(/更正原因/).fill('电话随访复核并补充转归');
+    await medical.getByRole('button', { name: '保存更正' }).click();
+    await waitForText(medical, '医护更正已保存');
+    await waitForText(medical, '当前第 3 版');
+    await waitForText(medical, '查看反馈修订历史（3 版）');
+    await medical.getByText('查看反馈修订历史（3 版）').click();
+    await waitForText(medical, /第 3 版 · 部分完成/);
+    check('医护可更正反馈（不受 24h 限制），保留第 3 版并写更正原因', (await medical.getByText(/电话随访复核并补充转归/).count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '14f-medical-feedback-corrected.png'), fullPage: true });
+
+    await medical.getByRole('button', { name: '医护补录' }).first().click();
+    await waitForText(medical, '医护补录反馈');
+    await medical.getByRole('radio', { name: /已完成/ }).check();
+    await medical.getByLabel(/补录原因/).fill('电话随访确认已安全完成');
+    await medical.getByRole('button', { name: '保存补录' }).click();
+    await waitForText(medical, '医护补录已保存');
+    await waitForText(medical, '医护补录');
+    check('医护可为缺失反馈补录，记录补录原因与操作者', (await medical.getByText('医护补录').count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '14g-medical-feedback-backfilled.png'), fullPage: true });
+
     // 15. 管理员按正常状态查询、停用患者 → 患者会话失效且不能登录
     await gotoAndSettle(admin, '/admin/accounts');
     await admin.getByLabel('账号状态').selectOption('active');

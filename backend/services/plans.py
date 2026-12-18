@@ -14,6 +14,7 @@ from ..audit import log_audit
 from ..db import transaction
 from ..errors import ApiError
 from . import clinical as clinical_svc
+from . import feedback as feedback_svc
 from . import llm_gateway as llm_gateway_svc
 from .patients import current_preference, get_visible_patient, patient_public
 
@@ -314,7 +315,7 @@ def patient_plan(conn: sqlite3.Connection, patient_id: int) -> dict:
             """,
             (patient_id, today),
         ).fetchall()
-        today_instances = [
+        raw_today_instances = [
             {
                 "id": r["id"],
                 "plan_version_id": r["plan_version_id"],
@@ -331,6 +332,7 @@ def patient_plan(conn: sqlite3.Connection, patient_id: int) -> dict:
             }
             for r in instances
         ]
+        today_instances = feedback_svc.enrich_instances(conn, patient_id, raw_today_instances)
     history_rows = conn.execute(
         """
         SELECT * FROM plan_versions WHERE patient_id = ? AND status = 'superseded' ORDER BY version_no DESC

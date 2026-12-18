@@ -9,12 +9,6 @@ import { healthApi, medicalApi } from '../../services/authApi';
 import { errorMessage } from '../../services/http';
 import type { LlmHealth, MedicalHomeResponse } from '../../types/auth';
 
-const UPCOMING = [
-  { title: '待审核计划 / 调整草案', desc: '人工/AI 草案提交后进入审核队列；未审核不生效。', icon: ClipboardCheck },
-  { title: '待处理跟进', desc: '规则触发的忘记、不理解、时间不合适、不适与无反馈核实任务。', icon: ClipboardList },
-  { title: '高优先级不适跟进', desc: '身体不适立即进入共享待办，不受冷却抑制。', icon: HeartPulse },
-];
-
 export function MedicalHomePage() {
   const [data, setData] = useState<MedicalHomeResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -152,16 +146,30 @@ export function MedicalHomePage() {
       </Card>
 
       <div className="grid sm:grid-cols-3 gap-4 mb-5">
-        {UPCOMING.map(({ title, desc, icon: Icon }) => (
-          <Card key={title} variant="default" padding="md">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[var(--text-secondary)]">{title}</span>
-              <Icon size={17} className="text-[var(--text-muted)]" />
-            </div>
-            <div className="mt-1.5 text-2xl font-extrabold text-[var(--text-tertiary)]">待开放</div>
-            <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">{desc}</p>
-          </Card>
-        ))}
+        <Card variant="default" padding="md" className={data.todo.pending_reviews > 0 ? 'border-[var(--status-amber-200)]' : ''}>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-[var(--text-secondary)]">待审核计划</span>
+            <ClipboardCheck size={17} className={data.todo.pending_reviews > 0 ? 'text-[var(--status-amber-700)]' : 'text-[var(--text-muted)]'} />
+          </div>
+          <div className={`mt-1.5 text-2xl font-extrabold ${data.todo.pending_reviews > 0 ? 'text-[var(--status-amber-700)]' : 'text-[var(--text-primary)]'}`}>{data.todo.pending_reviews} <span className="text-xs font-semibold text-[var(--text-muted)]">项</span></div>
+          <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">人工/AI 草案提交后进入共享审核队列；未审核不生效。请到患者列表进入对应患者计划审核。</p>
+        </Card>
+        <Card variant="default" padding="md">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-[var(--text-secondary)]">待处理跟进</span>
+            <ClipboardList size={17} className={data.todo.pending_followups > 0 ? 'text-[var(--color-primary)]' : 'text-[var(--text-muted)]'} />
+          </div>
+          <div className="mt-1.5 text-2xl font-extrabold text-[var(--text-primary)]">{data.todo.pending_followups} <span className="text-xs font-semibold text-[var(--text-muted)]">条</span></div>
+          <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">当前包含身体不适触发的高优共享待办；忘记、不理解、时间不合适与无反馈核实等规则将在后续切片接入。</p>
+        </Card>
+        <Card variant="default" padding="md" className={data.todo.high_priority_followups > 0 ? 'border-[var(--color-danger-border)] bg-[var(--color-danger-light)]/40' : ''}>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-[var(--text-secondary)]">高优先级不适跟进</span>
+            <HeartPulse size={17} className={data.todo.high_priority_followups > 0 ? 'text-[var(--color-danger)]' : 'text-[var(--text-muted)]'} />
+          </div>
+          <div className={`mt-1.5 text-2xl font-extrabold ${data.todo.high_priority_followups > 0 ? 'text-[var(--color-danger)]' : 'text-[var(--text-primary)]'}`}>{data.todo.high_priority_followups} <span className="text-xs font-semibold text-[var(--text-muted)]">条</span></div>
+          <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">身体不适立即进入共享待办，不受冷却抑制，不自动修改计划或给出诊断；请优先人工查看与联系。</p>
+        </Card>
       </div>
 
       <div className="grid lg:grid-cols-[1fr_0.72fr] gap-5 items-start">
@@ -183,6 +191,15 @@ export function MedicalHomePage() {
                 <div className="text-sm font-semibold text-[var(--text-primary)]">临床评估、参考方案与资料完整性</div>
                 <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-secondary)]">
                   在患者详情新增/更正评估与参考方案（只追加、旧版保留），查看四项资料完整性；患者端只读查看当前有效内容。
+                </p>
+              </div>
+            </div>
+            <div className="flex items-start gap-2.5 rounded-xl bg-[var(--bg-subtle)] px-3.5 py-3">
+              <HeartPulse size={17} className="text-[var(--color-primary)] mt-0.5 shrink-0" />
+              <div>
+                <div className="text-sm font-semibold text-[var(--text-primary)]">任务反馈、更正补录与不适高优跟进</div>
+                <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  患者填写三态反馈并在 24 小时内更正；医护可补录/更正并查看修订历史。身体不适立即进入共享高优待办，不自动改计划、不给出诊断。
                 </p>
               </div>
             </div>
@@ -257,10 +274,10 @@ export function MedicalHomePage() {
           <Card variant="subtle" padding="lg">
             <h2 className="text-sm font-bold text-[var(--text-primary)]">后续切片将开放</h2>
             <ul className="mt-3 space-y-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-              <li>· 康复计划草案（人工/AI）、审核与生效</li>
-              <li>· 患者三态反馈、更正补录、不适上报</li>
-              <li>· 规则跟进、站内消息与提醒调整</li>
-              <li>· 阶段画像、证据校验与计划调整审核</li>
+              <li>· 规则自动跟进（忘记、不理解、时间不合适、无反馈核实）与去重冷却</li>
+              <li>· 站内消息、提醒调整（同一跟进最多 1 次、偏好内移动）与管理员配置</li>
+              <li>· 阶段快照、证据校验、LLM 阶段分析与计划调整审核</li>
+              <li>· 工作台统计、阶段报告与关怀建议（P1）</li>
             </ul>
             <p className="mt-3 text-[11px] leading-relaxed text-[var(--text-muted)]">
               这些模块将依赖同一套权限、审计与患者档案；不会改变当前已确认的账号与共享患者池口径。

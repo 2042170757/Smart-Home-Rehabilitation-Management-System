@@ -1,4 +1,5 @@
 import type { Patient, ReadinessResponse } from './auth';
+import type { Feedback } from './feedback';
 
 export type PlanStatus = 'draft' | 'pending_review' | 'active' | 'rejected' | 'superseded';
 export type PlanSource = 'manual' | 'ai';
@@ -129,6 +130,10 @@ export interface PatientPlanTaskInstance {
   duration_minutes: number;
   precautions: string;
   completion_criteria: string;
+  feedback?: Feedback | null;
+  can_feedback?: boolean;
+  can_correct?: boolean;
+  discomfort_followup_id?: number | null;
 }
 
 export interface PatientPlanHistoryItem {

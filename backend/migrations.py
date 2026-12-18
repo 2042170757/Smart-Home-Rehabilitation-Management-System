@@ -308,4 +308,78 @@ MIGRATIONS = [
         END;
         """,
     ),
+    (
+        7,
+        "task_feedback_revisions_and_followups",
+        """
+        CREATE TABLE task_feedback (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id INTEGER NOT NULL REFERENCES patients(id),
+            task_instance_id INTEGER NOT NULL UNIQUE REFERENCES task_instances(id),
+            plan_version_id INTEGER NOT NULL REFERENCES plan_versions(id),
+            plan_task_id INTEGER NOT NULL REFERENCES plan_tasks(id),
+            feedback_state TEXT NOT NULL CHECK (feedback_state IN ('completed', 'partial', 'not_completed')),
+            tags_json TEXT NOT NULL DEFAULT '[]',
+            note TEXT NOT NULL DEFAULT '',
+            reporter TEXT NOT NULL CHECK (reporter IN ('self', 'family', 'medical')),
+            source TEXT NOT NULL CHECK (source IN ('patient', 'medical_backfill')),
+            reported_by_account_id INTEGER NOT NULL REFERENCES accounts(id),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            revision_no INTEGER NOT NULL DEFAULT 1,
+            last_corrected_by_account_id INTEGER REFERENCES accounts(id),
+            last_correction_reason TEXT,
+            corrected_at TEXT
+        );
+        CREATE INDEX idx_task_feedback_patient ON task_feedback(patient_id, created_at DESC);
+
+        CREATE TABLE task_feedback_revisions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            feedback_id INTEGER NOT NULL REFERENCES task_feedback(id),
+            revision_no INTEGER NOT NULL,
+            feedback_state TEXT NOT NULL,
+            tags_json TEXT NOT NULL DEFAULT '[]',
+            note TEXT NOT NULL DEFAULT '',
+            reporter TEXT NOT NULL,
+            source TEXT NOT NULL,
+            changed_by_account_id INTEGER NOT NULL REFERENCES accounts(id),
+            change_type TEXT NOT NULL CHECK (change_type IN ('create', 'correct', 'backfill')),
+            reason TEXT,
+            created_at TEXT NOT NULL,
+            UNIQUE (feedback_id, revision_no)
+        );
+        CREATE INDEX idx_task_feedback_revisions_feedback ON task_feedback_revisions(feedback_id, revision_no);
+
+        CREATE TRIGGER trg_feedback_revisions_no_update
+        BEFORE UPDATE ON task_feedback_revisions
+        BEGIN SELECT RAISE(ABORT, 'feedback revisions are append-only'); END;
+        CREATE TRIGGER trg_feedback_revisions_no_delete
+        BEFORE DELETE ON task_feedback_revisions
+        BEGIN SELECT RAISE(ABORT, 'feedback revisions are append-only'); END;
+
+        CREATE TABLE followups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id INTEGER NOT NULL REFERENCES patients(id),
+            plan_version_id INTEGER REFERENCES plan_versions(id),
+            task_instance_id INTEGER REFERENCES task_instances(id),
+            feedback_id INTEGER REFERENCES task_feedback(id),
+            trigger_code TEXT NOT NULL,
+            priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('high', 'normal')),
+            title TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            evidence_json TEXT NOT NULL DEFAULT '{}',
+            status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'resolved')),
+            resolution_note TEXT,
+            resolved_by_account_id INTEGER REFERENCES accounts(id),
+            resolved_at TEXT,
+            dedupe_key TEXT NOT NULL UNIQUE,
+            adjust_count INTEGER NOT NULL DEFAULT 0,
+            last_adjusted_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_followups_patient_status ON followups(patient_id, status, created_at DESC);
+        CREATE INDEX idx_followups_status_priority ON followups(status, priority, created_at DESC);
+        """,
+    ),
 ]

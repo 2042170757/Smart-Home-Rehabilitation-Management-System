@@ -8,6 +8,7 @@ import {
   ClipboardList,
   Edit3,
   FileText,
+  HeartPulse,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -415,6 +416,28 @@ export function MedicalPatientDetailPage() {
                 className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-xl bg-[var(--color-primary)] text-white text-sm font-semibold hover:opacity-95 shrink-0"
               >
                 进入康复计划管理
+              </Link>
+            </div>
+          </Card>
+
+          <Card variant="subtle" padding="lg">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white text-[var(--color-primary)] flex items-center justify-center shrink-0 border border-[var(--border-light)]">
+                  <HeartPulse size={19} />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-[var(--text-primary)]">执行反馈与不适高优跟进</h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    查看患者最近 14 天的三态反馈、更正历史与身体不适高优待办；可医护补录/更正反馈。不适不会自动修改训练计划或给出诊断。
+                  </p>
+                </div>
+              </div>
+              <Link
+                to={`/workbench/patients/${patientId}/feedback`}
+                className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-xl bg-[var(--color-primary-light)] text-[var(--color-primary)] text-sm font-semibold hover:bg-[var(--ink-green-100)] shrink-0"
+              >
+                进入执行反馈与跟进
               </Link>
             </div>
           </Card>

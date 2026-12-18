@@ -1,21 +1,56 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, CalendarDays, CheckCircle2, ClipboardList, Clock, Info, ListChecks, RefreshCw, ShieldAlert, Sparkles, Stethoscope } from 'lucide-react';
+import { AlertCircle, CalendarDays, CheckCircle2, ClipboardList, Clock, History, Info, ListChecks, Pencil, RefreshCw, ShieldAlert, Sparkles, Stethoscope } from 'lucide-react';
 import { AppShell } from '../../components/layout/AppShell';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
+import { Modal } from '../../components/Modal';
+import { FeedbackForm } from '../../components/feedback/FeedbackForm';
 import { PlanStatusBadge } from '../../components/plans/PlanView';
 import { patientApi } from '../../services/authApi';
 import { errorMessage } from '../../services/http';
 import { formatDate } from '../../lib/display';
 import { PLAN_SOURCE_LABELS } from '../../lib/plans';
 import type { PatientPlanResponse } from '../../types/plans';
+import type { Feedback, FeedbackState, FeedbackTag } from '../../types/feedback';
 
 export function PatientPlanPage() {
   const [data, setData] = useState<PatientPlanResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [feedbackTarget, setFeedbackTarget] = useState<PatientPlanResponse['today_instances'][number] | null>(null);
+  const [feedbackMode, setFeedbackMode] = useState<'create' | 'correct'>('create');
+
+  const refresh = async () => {
+    setData(await patientApi.plan());
+  };
+
+  const submitFeedback = async (payload: { feedback_state: FeedbackState; tags: FeedbackTag[]; note: string; reporter?: 'self' | 'family'; reason?: string }) => {
+    if (!feedbackTarget) return;
+    let result;
+    if (feedbackMode === 'correct') {
+      const existing = feedbackTarget.feedback as Feedback;
+      result = await patientApi.correctFeedback(existing.id, {
+        feedback_state: payload.feedback_state,
+        tags: payload.tags,
+        note: payload.note,
+        reporter: payload.reporter || 'self',
+        reason: payload.reason || '',
+      });
+    } else {
+      result = await patientApi.createFeedback(feedbackTarget.id, {
+        feedback_state: payload.feedback_state,
+        tags: payload.tags,
+        note: payload.note,
+        reporter: payload.reporter || 'self',
+      });
+    }
+    setFeedbackTarget(null);
+    setNotice(result.message + (result.followup_id ? ' 身体不适已进入医护高优共享待办，请留意医护联系；如症状加重请及时就医。' : ''));
+    await refresh();
+  };
 
   const load = async () => {
     setLoading(true);
@@ -92,8 +127,14 @@ export function PatientPlanPage() {
 
       <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-[var(--teal-200)] bg-[var(--color-info-light)] px-4 py-3 text-xs leading-relaxed text-[var(--text-secondary)]">
         <Info size={15} className="text-[var(--color-info)] mt-0.5 shrink-0" />
-        <span>计划由医护根据你的评估与参考方案制定并审核生效；如训练中出现不适，请立即停止并联系医护。任务反馈、更正与不适上报入口将在后续切片开放，当前可查看计划与今日安排。</span>
+        <span>计划由医护根据你的评估与参考方案制定并审核生效；如训练中出现不适，请立即停止并联系医护。请为每次任务填写执行反馈（已完成/部分完成/未完成）；提交后 24 小时内可更正，更正历史会保留。身体不适会立即进入医护高优跟进，但不会自动修改计划或给出诊断。</span>
       </div>
+      {notice && (
+        <div role="status" className="mb-4 flex items-start gap-2 rounded-xl border border-[var(--color-success-border)] bg-[var(--color-success-light)] px-3.5 py-3 text-sm text-[var(--color-success)]">
+          <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
+          <span>{notice}</span>
+        </div>
+      )}
 
       {!plan ? (
         <Card variant="subtle" padding="lg" className="text-center">
@@ -156,7 +197,11 @@ export function PatientPlanPage() {
                   <p className="text-[11px] text-[var(--text-muted)]">{formatDate(today)} · 共 {todayInstances.length} 项安排</p>
                 </div>
               </div>
-              <span className="text-[11px] text-[var(--text-muted)]">按时间点排列 · 当前仅查看，反馈入口后续开放</span>
+              <div className="flex items-center gap-3">
+                <Link to="/app/history" className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--color-primary)] hover:underline">
+                  <History size={13} /> 查看执行记录与更正历史
+                </Link>
+              </div>
             </div>
             {todayInstances.length === 0 ? (
               <Card variant="subtle" padding="md">
@@ -170,7 +215,7 @@ export function PatientPlanPage() {
                       <div className="flex items-start gap-3 min-w-0">
                         <div className="w-16 shrink-0 rounded-2xl bg-[var(--color-primary-light)] text-[var(--color-primary)] px-2 py-2 text-center">
                           <div className="text-lg font-extrabold leading-none">{task.scheduled_time}</div>
-                          <div className="mt-1 text-[10px] font-semibold">待执行</div>
+                          <div className={`mt-1 text-[10px] font-semibold ${task.feedback ? '' : ''}`}>{task.feedback ? task.feedback.state_label : '待执行'}</div>
                         </div>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
@@ -182,6 +227,56 @@ export function PatientPlanPage() {
                           <div className="mt-2 grid sm:grid-cols-2 gap-2 text-[11px]">
                             <div className="rounded-lg bg-[var(--bg-subtle)] px-2.5 py-2"><span className="text-[var(--text-muted)]">完成标准：</span>{task.completion_criteria}</div>
                             <div className="rounded-lg bg-[var(--status-amber-50)] px-2.5 py-2 text-[var(--status-amber-700)]"><span className="font-semibold">注意事项：</span>{task.precautions}</div>
+                          </div>
+                          {task.feedback ? (
+                            <div className="mt-2.5 rounded-xl border border-[var(--border-light)] bg-[var(--bg-subtle)] px-3 py-2.5 text-[11px]">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${task.feedback.feedback_state === 'completed' ? 'bg-[var(--color-success-light)] text-[var(--color-success)]' : task.feedback.feedback_state === 'partial' ? 'bg-[var(--status-amber-100)] text-[var(--status-amber-700)]' : 'bg-[var(--color-danger-light)] text-[var(--color-danger)]'}`}>
+                                  {task.feedback.state_label}
+                                </span>
+                                <span className="text-[var(--text-muted)]">反馈人：{task.feedback.reporter_label}</span>
+                                {task.feedback.tag_labels.length > 0 && <span className="text-[var(--text-secondary)]">原因：{task.feedback.tag_labels.join('、')}</span>}
+                                <span className="text-[var(--text-muted)]">第 {task.feedback.revision_no} 版</span>
+                                {task.feedback.can_correct && <span className="text-[var(--color-primary)]">24 小时内可更正</span>}
+                              </div>
+                              {task.feedback.note && <p className="mt-1 leading-relaxed text-[var(--text-secondary)]">说明：{task.feedback.note}</p>}
+                              {task.discomfort_followup_id != null && (
+                                <p className="mt-1 font-semibold text-[var(--color-danger)]">身体不适已进入医护高优跟进（跟进 #{task.discomfort_followup_id}）；如症状加重请及时就医。</p>
+                              )}
+                            </div>
+                          ) : null}
+                          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                            {!task.feedback && task.can_feedback && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFeedbackMode('create');
+                                  setFeedbackTarget(task);
+                                  setNotice('');
+                                }}
+                                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--color-primary)] text-white text-xs font-semibold hover:opacity-95"
+                              >
+                                <Pencil size={13} />
+                                填写反馈
+                              </button>
+                            )}
+                            {task.feedback && task.can_correct && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFeedbackMode('correct');
+                                  setFeedbackTarget(task);
+                                  setNotice('');
+                                }}
+                                aria-label={`更正反馈 ${task.task_code} ${task.scheduled_time}`}
+                                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--color-primary-light)] text-[var(--color-primary)] text-xs font-semibold hover:bg-[var(--ink-green-100)]"
+                              >
+                                <Pencil size={13} />
+                                更正反馈
+                              </button>
+                            )}
+                            {!task.feedback && !task.can_feedback && <span className="text-[11px] text-[var(--text-muted)]">该任务当前不可填写反馈</span>}
+                            {task.feedback && !task.can_correct && <span className="text-[11px] text-[var(--text-muted)]">已超过 24 小时更正时限；如需修改请联系医护更正。</span>}
                           </div>
                         </div>
                       </div>
@@ -241,6 +336,24 @@ export function PatientPlanPage() {
           )}
         </div>
       )}
+      <Modal
+        open={feedbackTarget !== null}
+        title={feedbackMode === 'correct' ? '更正任务反馈' : '填写任务反馈'}
+        description={feedbackTarget ? `${feedbackTarget.task_name} · ${feedbackTarget.scheduled_date} ${feedbackTarget.scheduled_time}。请如实记录本次执行情况；没有填写反馈的任务不会被判定为“未完成”。` : ''}
+        onClose={() => setFeedbackTarget(null)}
+        widthClass="max-w-xl"
+      >
+        {feedbackTarget && (
+          <FeedbackForm
+            key={`${feedbackMode}-${feedbackTarget.id}-${feedbackTarget.feedback?.revision_no || 0}`}
+            mode={feedbackMode}
+            audience="patient"
+            initial={feedbackTarget.feedback || null}
+            onSubmit={submitFeedback}
+            onCancel={() => setFeedbackTarget(null)}
+          />
+        )}
+      </Modal>
     </AppShell>
   );
 }

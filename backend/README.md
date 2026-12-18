@@ -1,6 +1,6 @@
 # 家康后端（FastAPI + SQLite）
 
-P0 切片 1–4：账号注册审核、三类角色与对象级权限、患者档案、提醒偏好版本化、审计；临床评估、参考方案（只追加/更正）与资料完整性检查；内部结构化 LLM 网关调用与 `llm_invocations` 审计；人工/AI 计划草案、提交冻结、审核生效、唯一 active、任务实例与版本差异。反馈、规则跟进、阶段画像等将在后续切片接入。
+P0 切片 1–5：账号注册审核、三类角色与对象级权限、患者档案、提醒偏好版本化、审计；临床评估、参考方案（只追加/更正）与资料完整性检查；内部结构化 LLM 网关调用与 `llm_invocations` 审计；人工/AI 计划草案、提交冻结、审核生效、唯一 active、任务实例与版本差异；任务三态反馈、患者 24h 更正、医护更正/补录、修订历史、身体不适 T-01 高优跟进与执行记录回放。规则跟进、站内消息、阶段画像等将在后续切片接入。
 
 ## 启动
 
@@ -80,6 +80,13 @@ npm run dev:all            # 后端 :8000 + Node LLM 网关 :8002 + Vite :5175
 | `POST /api/medical/plans/{plan_id}/submit` | 提交并冻结：写 content_hash/frozen_json；进入 pending_review |
 | `POST /api/medical/plans/{plan_id}/approve` / `reject` | 审核；同账号须 `confirm_self_review:true`；驳回必须 comment；通过时旧 active → superseded、生成任务实例 |
 | `GET /api/patient/plan` | 患者当前生效计划、今日任务实例、历史被取代版本 |
+| `POST /api/patient/task-instances/{id}/feedback` | 患者提交三态反馈（state/tags/note/reporter=self|family）；同 payload 幂等重放；已有反馈不同内容 409 |
+| `PUT /api/patient/feedback/{id}` | 患者 24 小时内更正（必须 reason）；仅可更正自己且来源为患者端提交的反馈 |
+| `GET /api/patient/history?days=14` | 患者执行记录回放：任务、反馈、修订历史；未反馈不判未完成 |
+| `GET /api/medical/patients/{id}/feedback-history?days=14` | 医护查看患者执行反馈与修订（含 can_feedback/can_correct） |
+| `POST /api/medical/task-instances/{id}/feedback` | 医护补录（必须 reason；报告人记为医护补录；已有反馈 409） |
+| `PUT /api/medical/feedback/{id}` | 医护更正（不受 24h 限制；必须 reason；保留原 reporter/source 与修订历史） |
+| `GET /api/medical/followups?status=&priority=&patient_id=` | 共享跟进待办列表 + open/high 计数（当前含 T-01 高优不适） |
 
 > 注册/登录/当前用户等返回结构见 `src/types/auth.ts` 与 `backend/schemas.py`；未列出的旧 `/api/integration/*`、家庭码与量表/打卡/处方接口已全部移除。
 
@@ -103,6 +110,17 @@ npm run dev:all            # 后端 :8000 + Node LLM 网关 :8002 + Vite :5175
 - 审计动作：`plan.draft_created`、`plan.ai_draft_generated`、`plan.draft_updated`、`plan.submitted`、`plan.approved`、`plan.rejected`；审核记录包含 `self_review_confirmed` 与 `instance_count`。
 - 边界：AI 草案不自动提交/不自动生效；所有计划（AI 或人工）必须经审核；未审核不生成任务实例；管理员不访问计划接口；患者只读当前生效计划与今日任务（无历史草案/驳回内容）。
 
+## 任务反馈、更正与不适高优跟进（切片 5）
+
+- 表：`task_feedback`（任务实例唯一）、`task_feedback_revisions`（只追加触发保护）、`followups`（去重键唯一；含 adjust_count/last_adjusted_at 供切片 6 提醒调整）。
+- 三态：`completed` / `partial` / `not_completed`；标签：`forgot` / `unclear` / `time_unsuitable` / `discomfort` / `other`。患者 reporter 仅 `self` / `family`；医护补录 reporter=`medical`、source=`medical_backfill`。
+- 可反馈条件：任务实例属于当前患者、未取消、执行日期 ≤ 今天（Asia/Shanghai）；未来任务 422 `TASK_NOT_YET_DUE`；取消实例 409 `TASK_CANCELLED`。提交反馈后同步 `task_instances.status`。
+- 幂等：同一实例不存在反馈时创建；已存在且 state/tags/note/reporter 完全一致 → 返回已有反馈与 `idempotent_replay:true`（不新增修订/审计）；不一致 → 409 `FEEDBACK_ALREADY_EXISTS` 并引导更正。
+- 24h 更正：患者端仅可更正 `source=patient` 且 `created_at` 24h 内的反馈（`FEEDBACK_CORRECTION_WINDOW_CLOSED` 403）；医护补录的不可由患者改；医护更正无时间窗。更正/补录必须 `reason`；无实际变化 422 `FEEDBACK_NO_CHANGES`。
+- 不适：标签含 `discomfort` 时必须填写 note（`DISCOMFORT_NOTE_REQUIRED`）；每次创建/更正/补录在同一事务内确保 `T-01` 高优跟进（`dedupe_key=T-01:feedback:<feedback_id>`，同一反馈只建一条，不受冷却抑制）；后续更正去掉不适标签也不自动关闭/删除；不自动修改计划、任务或给出诊断。审计写 `feedback.created` / `feedback.corrected` / `feedback.backfilled` 与 `followup.created`。
+- 历史：`feedback_history` 返回最近 N 天（1–60）非取消任务或含反馈的旧版本任务；每项含反馈及其修订；没有反馈的项保持 `pending`，并明示“不会被判定为未完成”。
+- 权限：患者仅本人历史/本人反馈；医护可查看全部患者并补录/更正；管理员不可访问以上接口。
+
 ## 测试
 
 ```bash
@@ -110,7 +128,7 @@ python -m pytest backend/tests -q       # 36 项：账号审核/会话限流/对
 node scripts/e2e.mjs                     # 隔离后端+Vite+浏览器真实点击（详见根 README）
 ```
 
-- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`；当前切片 1–4 共 36 项 pytest。
+- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`；当前切片 1–5 共 40 项 pytest。
 - 并发/去重/快照不可变/证据校验等约束随对应切片补充；已有权限与审计约束为后续基础。
 
 ## 目录
@@ -125,8 +143,10 @@ backend/
   services/clinical.py    # 评估/参考方案（只追加/更正）、资料完整性、患者只读
   services/llm_gateway.py # 内部 LLM 网关调用、llm_invocations 审计、错误映射、健康检查
   services/plans.py      # 计划草案/编辑/冻结/审核/任务实例/差异/患者当前计划
+  services/feedback.py   # 三态反馈/24h 更正/医护补录/修订历史/T-01 高优跟进/反馈历史
   routers/auth.py|admin.py|patient.py|medical.py
   routers/plans.py       # /api/medical/plans/* 与 /api/patient/plan
+  routers/feedback.py    # /api/patient/task-instances|feedback|history 与 /api/medical/followups|feedback-history|feedback
   seed.py                 # 合成演示种子 / --reset / --force
   tests/                  # pytest
 ```

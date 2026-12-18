@@ -120,3 +120,25 @@ class PlanAiDraftRequest(StrictModel):
     start_date: str | None = None
     end_date: str | None = None
     review_date: str | None = None
+
+
+class FeedbackCreateRequest(StrictModel):
+    feedback_state: str
+    tags: list[str] = []
+    note: str = ""
+    reporter: str = "self"
+
+
+class FeedbackCorrectRequest(StrictModel):
+    feedback_state: str
+    tags: list[str] = []
+    note: str = ""
+    reporter: str | None = None
+    reason: str
+
+
+class FeedbackBackfillRequest(StrictModel):
+    feedback_state: str
+    tags: list[str] = []
+    note: str = ""
+    reason: str

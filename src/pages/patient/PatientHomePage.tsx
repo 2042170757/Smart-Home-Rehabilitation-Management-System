@@ -103,7 +103,7 @@ export function PatientHomePage() {
       desc: planDone ? `当前生效计划 v${data.summary.active_plan_version_no ?? '—'}，可在「康复计划」查看全部任务与今日安排` : '人工或 AI 草案经医护审核通过后，才会生成任务',
       state: planDone ? ('done' as const) : clinicalDone ? ('next' as const) : ('todo' as const),
     },
-    { key: 'feedback', title: '执行任务与反馈', desc: planDone ? '当前可查看今日任务；三态反馈、更正与不适上报将在后续切片开放' : '在手机上完成三态反馈、查看消息与跟进', state: planDone ? ('next' as const) : ('todo' as const) },
+    { key: 'feedback', title: '执行任务与反馈', desc: planDone ? '在「康复计划」填写已完成/部分完成/未完成反馈；24 小时内可更正，身体不适立即进入医护高优跟进' : '在手机上完成三态反馈、查看消息与跟进', state: planDone ? ('next' as const) : ('todo' as const) },
   ];
 
   return (
