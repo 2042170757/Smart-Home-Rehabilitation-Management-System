@@ -104,6 +104,20 @@ def get_patient_by_id(conn: sqlite3.Connection, patient_id: int) -> sqlite3.Row:
     return row
 
 
+def get_visible_patient(conn: sqlite3.Connection, patient_id: int) -> sqlite3.Row:
+    """医护端可见患者：已审核（正常或停用）；待审核/已拒绝账号不可见。"""
+    row = conn.execute(
+        """
+        SELECT p.* FROM patients p JOIN accounts a ON a.id = p.account_id
+        WHERE p.id = ? AND a.status IN ('active', 'disabled')
+        """,
+        (patient_id,),
+    ).fetchone()
+    if row is None:
+        raise ApiError(404, "PATIENT_NOT_FOUND", "患者档案不存在")
+    return row
+
+
 def get_patient_for_account(conn: sqlite3.Connection, account_id: int) -> sqlite3.Row:
     row = conn.execute("SELECT * FROM patients WHERE account_id = ?", (account_id,)).fetchone()
     if row is None:
@@ -323,12 +337,25 @@ def patient_detail_for_medical(conn: sqlite3.Connection, patient_id: int) -> dic
 def patient_home(conn: sqlite3.Connection, account: sqlite3.Row) -> dict:
     patient = get_patient_for_account(conn, int(account["id"]))
     pref = current_preference(conn, int(patient["id"]))
+    assessment_count = conn.execute(
+        "SELECT COUNT(*) AS n FROM assessments a WHERE a.patient_id = ? AND NOT EXISTS (SELECT 1 FROM assessments b WHERE b.supersedes_id = a.id)",
+        (int(patient["id"]),),
+    ).fetchone()["n"]
+    reference_count = conn.execute(
+        "SELECT COUNT(*) AS n FROM reference_plans r WHERE r.patient_id = ? AND NOT EXISTS (SELECT 1 FROM reference_plans b WHERE b.supersedes_id = r.id)",
+        (int(patient["id"]),),
+    ).fetchone()["n"]
     return {
         "account": account_public(account),
         "patient": patient_public(patient),
         "preference": preference_public(pref),
-        "summary": {"today_tasks": 0, "unread_messages": 0},
-        "notice": "当前为账号与档案底座阶段；康复计划、任务反馈与消息将在后续切片接入。",
+        "summary": {
+            "today_tasks": 0,
+            "unread_messages": 0,
+            "assessments": int(assessment_count),
+            "reference_plans": int(reference_count),
+        },
+        "notice": "当前已开放：账号与档案、评估与参考方案（只读）；康复计划、任务反馈与消息将在后续切片接入。",
     }
 
 

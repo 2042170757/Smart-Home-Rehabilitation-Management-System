@@ -54,3 +54,33 @@ class PreferencesUpdateRequest(StrictModel):
     quiet_start: str
     quiet_end: str
     allow_ai: bool
+
+
+class AssessmentCreateRequest(StrictModel):
+    assessed_at: str
+    source: str
+    health_summary: str
+    functional_status: str
+    rehab_goals: str
+    precautions: str
+    notes: str = ""
+
+
+class AssessmentCorrectRequest(AssessmentCreateRequest):
+    correction_reason: str
+
+
+class ReferencePlanCreateRequest(StrictModel):
+    title: str
+    source: str
+    target_goals: str
+    activities: str
+    frequency: str
+    duration: str
+    intensity: str
+    precautions: str
+    attachment_name: str | None = None
+
+
+class ReferencePlanCorrectRequest(ReferencePlanCreateRequest):
+    correction_reason: str

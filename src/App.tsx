@@ -9,6 +9,7 @@ import { RegisterPage } from './pages/auth/RegisterPage';
 import { PendingPage } from './pages/auth/PendingPage';
 import { PatientHomePage } from './pages/patient/PatientHomePage';
 import { PatientProfilePage } from './pages/patient/PatientProfilePage';
+import { PatientClinicalPage } from './pages/patient/PatientClinicalPage';
 import { MedicalHomePage } from './pages/medical/MedicalHomePage';
 import { MedicalPatientsPage } from './pages/medical/MedicalPatientsPage';
 import { MedicalPatientDetailPage } from './pages/medical/MedicalPatientDetailPage';
@@ -75,6 +76,7 @@ function AppRoutes() {
       <Route path="/pending" element={<PendingPage />} />
       <Route path="/app/home" element={<RoleGate role="patient"><PatientHomePage /></RoleGate>} />
       <Route path="/app/profile" element={<RoleGate role="patient"><PatientProfilePage /></RoleGate>} />
+      <Route path="/app/clinical" element={<RoleGate role="patient"><PatientClinicalPage /></RoleGate>} />
       <Route path="/workbench" element={<RoleGate role="medical"><MedicalHomePage /></RoleGate>} />
       <Route path="/workbench/patients" element={<RoleGate role="medical"><MedicalPatientsPage /></RoleGate>} />
       <Route path="/workbench/patients/:patientId" element={<RoleGate role="medical"><MedicalPatientDetailPage /></RoleGate>} />

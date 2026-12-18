@@ -1,6 +1,6 @@
 # 家康后端（FastAPI + SQLite）
 
-P0 切片 1：账号注册审核、三类角色与对象级权限、患者档案、提醒偏好版本化、审计。临床资料、计划审核、反馈、规则跟进、阶段画像等将在后续切片接入。
+P0 切片 1–2：账号注册审核、三类角色与对象级权限、患者档案、提醒偏好版本化、审计；临床评估、参考方案（只追加/更正）与资料完整性检查。计划审核、反馈、规则跟进、阶段画像等将在后续切片接入。
 
 ## 启动
 
@@ -62,6 +62,11 @@ npm run dev:all            # 后端 :8000 + Node LLM 网关 :8002 + Vite :5175
 | `GET /api/medical/home` | 医护工作台摘要与患者总数 |
 | `GET /api/medical/patients?q=` | 全部已审核患者列表 |
 | `GET /api/medical/patients/{id}` / `PUT .../profile` | 患者详情与档案编辑（医护可协助修改） |
+| `GET /api/medical/patients/{id}/clinical` | 评估/参考方案列表 + 资料完整性（一次拉取） |
+| `GET /api/medical/patients/{id}/readiness` | 资料完整性四项：档案完整、有效评估、参考方案、禁忌/注意事项确认；返回 `ai_allowed` |
+| `POST /api/medical/patients/{id}/assessments` / `POST /api/medical/assessments/{id}/correct` | 新增/更正评估；更正必须填原因，旧版保留 |
+| `POST /api/medical/patients/{id}/reference-plans` / `POST /api/medical/reference-plans/{id}/correct` | 新增/更正参考方案；旧版保留 |
+| `GET /api/patient/clinical` | 患者只读本人当前有效评估与参考方案（不返回历史版本） |
 
 > 注册/登录/当前用户等返回结构见 `src/types/auth.ts` 与 `backend/schemas.py`；未列出的旧 `/api/integration/*`、家庭码与量表/打卡/处方接口已全部移除。
 
@@ -72,7 +77,7 @@ python -m pytest backend/tests -q       # 15+ 项：注册审核/登录会话/�
 node scripts/e2e.mjs                     # 隔离后端+Vite+浏览器真实点击（详见根 README）
 ```
 
-- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`。
+- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`；当前切片 1–2 共 18 项 pytest。
 - 并发/去重/快照不可变/证据校验等约束随对应切片补充；已有权限与审计约束为后续基础。
 
 ## 目录
@@ -84,6 +89,7 @@ backend/
   security.py / deps.py / errors.py / audit.py / schemas.py / timeutil.py
   services/accounts.py    # 注册审核、会话、管理员账号管理、限流
   services/patients.py    # 患者档案、提醒偏好、医护患者列表
+  services/clinical.py    # 评估/参考方案（只追加/更正）、资料完整性、患者只读
   routers/auth.py|admin.py|patient.py|medical.py
   seed.py                 # 合成演示种子 / --reset / --force
   tests/                  # pytest

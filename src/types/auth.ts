@@ -166,7 +166,7 @@ export interface PatientHomeResponse {
   account: Account;
   patient: Patient;
   preference: Preference | null;
-  summary: { today_tasks: number; unread_messages: number };
+  summary: { today_tasks: number; unread_messages: number; assessments?: number; reference_plans?: number };
   notice: string;
 }
 
@@ -174,5 +174,98 @@ export interface MedicalHomeResponse {
   account: Account;
   patient_count: number;
   todo: { pending_reviews: number; pending_followups: number; high_priority_followups: number };
+  notice: string;
+}
+
+export interface Assessment {
+  id: number;
+  patient_id: number;
+  assessed_at: string;
+  assessor_account_id: number;
+  assessor_name?: string | null;
+  source: string;
+  health_summary: string;
+  functional_status: string;
+  rehab_goals: string;
+  precautions: string;
+  notes: string;
+  supersedes_id?: number | null;
+  correction_reason?: string | null;
+  created_at?: string;
+  is_current: boolean;
+  superseded_by_id?: number | null;
+}
+
+export interface AssessmentPayload {
+  assessed_at: string;
+  source: string;
+  health_summary: string;
+  functional_status: string;
+  rehab_goals: string;
+  precautions: string;
+  notes?: string;
+}
+
+export interface ReferencePlan {
+  id: number;
+  patient_id: number;
+  title: string;
+  source: string;
+  target_goals: string;
+  activities: string;
+  frequency: string;
+  duration: string;
+  intensity: string;
+  precautions: string;
+  attachment_name?: string | null;
+  recorded_by_account_id: number;
+  recorder_name?: string | null;
+  supersedes_id?: number | null;
+  correction_reason?: string | null;
+  created_at?: string;
+  is_current: boolean;
+  superseded_by_id?: number | null;
+}
+
+export interface ReferencePlanPayload {
+  title: string;
+  source: string;
+  target_goals: string;
+  activities: string;
+  frequency: string;
+  duration: string;
+  intensity: string;
+  precautions: string;
+  attachment_name?: string | null;
+}
+
+export interface ReadinessItem {
+  key: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface ReadinessResponse {
+  patient_id: number;
+  ready: boolean;
+  items: ReadinessItem[];
+  missing: string[];
+  ai_allowed: boolean;
+  assessment_count: number;
+  reference_plan_count: number;
+  latest_assessment: Assessment | null;
+  patient: Patient;
+}
+
+export interface ClinicalBundle {
+  assessments: Assessment[];
+  reference_plans: ReferencePlan[];
+  readiness: ReadinessResponse;
+}
+
+export interface PatientClinicalResponse {
+  assessments: Assessment[];
+  reference_plans: ReferencePlan[];
   notice: string;
 }

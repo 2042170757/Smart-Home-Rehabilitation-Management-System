@@ -10,14 +10,6 @@ import { errorMessage } from '../../services/http';
 import { useAuthStore } from '../../stores/authStore';
 import type { PatientHomeResponse } from '../../types/auth';
 
-const STEPS = [
-  { key: 'account', title: '账号审核通过', desc: '管理员已通过患者/家属账号注册审核', state: 'done' as const },
-  { key: 'profile', title: '完善患者档案', desc: '补全档案并设置提醒偏好，档案状态为“完整”', state: 'done' as const },
-  { key: 'clinical', title: '医护录入评估与参考方案', desc: '医护在后续切片中查看档案并录入临床资料', state: 'next' as const },
-  { key: 'plan', title: '计划草案审核生效', desc: '人工或 AI 草案经医护审核通过后，才会生成任务', state: 'todo' as const },
-  { key: 'feedback', title: '执行任务与反馈', desc: '在手机上完成三态反馈、查看消息与跟进', state: 'todo' as const },
-];
-
 export function PatientHomePage() {
   const storePatient = useAuthStore((s) => s.patient);
   const [data, setData] = useState<PatientHomeResponse | null>(null);
@@ -93,20 +85,41 @@ export function PatientHomePage() {
   }
 
   const { account, patient, preference } = data;
+  const clinicalDone = (data.summary.assessments ?? 0) > 0 && (data.summary.reference_plans ?? 0) > 0;
+  const steps = [
+    { key: 'account', title: '账号审核通过', desc: '管理员已通过患者/家属账号注册审核', state: 'done' as const },
+    { key: 'profile', title: '完善患者档案', desc: '补全档案并设置提醒偏好，档案状态为“完整”', state: 'done' as const },
+    {
+      key: 'clinical',
+      title: '医护录入评估与参考方案',
+      desc: clinicalDone ? '已录入，可在「评估与方案」查看当前有效内容（只读）' : '等待医护录入评估与参考方案；录入后可在「评估与方案」查看',
+      state: clinicalDone ? ('done' as const) : ('next' as const),
+    },
+    { key: 'plan', title: '计划草案审核生效', desc: '人工或 AI 草案经医护审核通过后，才会生成任务', state: clinicalDone ? ('next' as const) : ('todo' as const) },
+    { key: 'feedback', title: '执行任务与反馈', desc: '在手机上完成三态反馈、查看消息与跟进', state: 'todo' as const },
+  ];
 
   return (
     <AppShell>
       <PageHeader
         title={`你好，${account.display_name}`}
-        subtitle="欢迎使用家康。当前为账号与档案底座阶段，下面是你接下来会经历的康复管理流程。"
+        subtitle="欢迎使用家康。当前已开放账号、档案与评估/方案（只读）；下面是你接下来会经历的康复管理流程。"
         actions={
-          <Link
-            to="/app/profile"
-            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--color-primary-light)] text-[var(--color-primary)] text-sm font-semibold hover:bg-[var(--ink-green-100)]"
-          >
-            <FileHeart size={16} />
-            我的档案
-          </Link>
+          <>
+            <Link
+              to="/app/clinical"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--color-primary-light)] text-[var(--color-primary)] text-sm font-semibold hover:bg-[var(--ink-green-100)]"
+            >
+              <FileHeart size={16} />
+              评估与方案
+            </Link>
+            <Link
+              to="/app/profile"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-sm font-semibold hover:bg-[var(--bg-hover)]"
+            >
+              我的档案
+            </Link>
+          </>
         }
       />
 
@@ -175,9 +188,9 @@ export function PatientHomePage() {
       <div className="grid lg:grid-cols-[1fr_0.72fr] gap-5 items-start">
         <Card variant="default" padding="lg">
           <h2 className="text-base font-bold text-[var(--text-primary)]">接下来会发生什么</h2>
-          <p className="mt-1 text-xs text-[var(--text-muted)]">当前为账号与档案底座阶段；后续切片会让下面这条流程逐步可用。</p>
+          <p className="mt-1 text-xs text-[var(--text-muted)]">当前已开放账号、档案与评估/方案；后续切片会让下面这条流程逐步可用。</p>
           <ol className="mt-4 space-y-3">
-            {STEPS.map((step, index) => (
+            {steps.map((step, index) => (
               <li key={step.key} className="flex items-start gap-3">
                 <div
                   className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${

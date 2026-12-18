@@ -3,15 +3,21 @@ import type {
   Account,
   AdminAccount,
   AdminOverview,
+  Assessment,
+  AssessmentPayload,
   AuditItem,
+  ClinicalBundle,
   MedicalHomeResponse,
   MedicalPatientSummary,
+  PatientClinicalResponse,
   PatientDetail,
   PatientHomeResponse,
   PatientProfileResponse,
   Preference,
   PreferencesPayload,
   ProfilePayload,
+  ReferencePlan,
+  ReferencePlanPayload,
   RegisterPayload,
   RegisterResponse,
   SessionPayload,
@@ -39,6 +45,7 @@ export const patientApi = {
       method: 'PUT',
       body: payload,
     }),
+  clinical: () => apiRequest<PatientClinicalResponse>('/patient/clinical'),
 };
 
 export const adminApi = {
@@ -74,6 +81,27 @@ export const medicalApi = {
   updatePatientProfile: (id: number, payload: ProfilePayload) =>
     apiRequest<PatientDetail & { message: string; patient: PatientDetail['patient'] }>(`/medical/patients/${id}/profile`, {
       method: 'PUT',
+      body: payload,
+    }),
+  clinical: (id: number) => apiRequest<ClinicalBundle>(`/medical/patients/${id}/clinical`),
+  createAssessment: (patientId: number, payload: AssessmentPayload) =>
+    apiRequest<{ message: string; assessment: Assessment }>(`/medical/patients/${patientId}/assessments`, {
+      method: 'POST',
+      body: payload,
+    }),
+  correctAssessment: (assessmentId: number, payload: AssessmentPayload & { correction_reason: string }) =>
+    apiRequest<{ message: string; assessment: Assessment }>(`/medical/assessments/${assessmentId}/correct`, {
+      method: 'POST',
+      body: payload,
+    }),
+  createReferencePlan: (patientId: number, payload: ReferencePlanPayload) =>
+    apiRequest<{ message: string; reference_plan: ReferencePlan }>(`/medical/patients/${patientId}/reference-plans`, {
+      method: 'POST',
+      body: payload,
+    }),
+  correctReferencePlan: (referenceId: number, payload: ReferencePlanPayload & { correction_reason: string }) =>
+    apiRequest<{ message: string; reference_plan: ReferencePlan }>(`/medical/reference-plans/${referenceId}/correct`, {
+      method: 'POST',
       body: payload,
     }),
 };

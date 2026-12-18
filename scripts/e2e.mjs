@@ -202,9 +202,9 @@ async function main() {
     await sleep(600);
 
     browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-    const adminCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' });
-    const patientCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' });
-    const medicalCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' });
+    const adminCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', timezoneId: 'Asia/Shanghai' });
+    const patientCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', timezoneId: 'Asia/Shanghai' });
+    const medicalCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', timezoneId: 'Asia/Shanghai' });
     const errors = [];
     const admin = await adminCtx.newPage();
     const patient = await patientCtx.newPage();
@@ -327,10 +327,64 @@ async function main() {
     check('医护可编辑患者档案并保存', true);
     await medical.screenshot({ path: path.join(ARTIFACT_DIR, '11-medical-patient-detail.png'), fullPage: true });
 
+    // 10b. 临床资料：资料不完整 → 新增评估 → 新增参考方案 → 资料完整 → 更正评估
+    await waitForText(medical, '资料不完整');
+    check('临床资料初始为不完整：缺评估与参考方案', (await medical.getByText(/尚缺：.*至少一份有效评估/).count()) > 0);
+    await medical.getByRole('button', { name: '新增评估' }).click();
+    await waitForText(medical, '新增临床评估');
+    await medical.getByLabel(/评估来源/).fill('门诊评估（端到端合成）');
+    await medical.getByLabel(/健康概况/).fill('端到端评估：脑卒中后居家康复，右侧肢体活动受限。');
+    await medical.getByLabel(/功能与活动情况/).fill('坐位平衡可，站立需辅助，右上肢抬举与抓握受限。');
+    await medical.getByLabel(/康复目标/).fill('4 周内提高右上肢主动活动与坐站转移能力，降低跌倒风险。');
+    await medical.getByLabel(/禁忌 \/ 注意事项/).fill('训练需家属陪同；出现头晕、胸闷或明显不适立即停止并联系医护。');
+    await medical.getByLabel(/补充备注/).fill('端到端测试评估记录（合成）');
+    await medical.getByRole('button', { name: '保存评估' }).click();
+    await waitForText(medical, '评估已保存');
+    await waitForText(medical, '当前有效');
+    await waitForText(medical, '有效评估 1 份');
+    check('医护新增评估成功，当前有效评估 1 份', (await medical.getByText('门诊评估（端到端合成）').count()) > 0);
+    await waitForText(medical, '资料不完整');
+    check('仅新增评估后仍缺参考方案，资料未判定完整', (await medical.getByText(/尚缺：.*至少一份参考方案/).count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '11b-medical-assessment-created.png'), fullPage: true });
+
+    await medical.getByRole('button', { name: '新增参考方案' }).click();
+    await waitForText(medical, '新增参考方案');
+    await medical.getByLabel(/参考方案标题/).fill('脑卒中后居家功能训练参考方案（端到端合成）');
+    await medical.getByLabel(/方案来源/).fill('康复医学科参考方案（端到端合成）');
+    await medical.getByLabel(/适用目标/).fill('改善右上肢活动、坐站转移与日常生活活动参与。');
+    await medical.getByLabel(/建议活动/).fill('坐位上肢抬举与抓握练习；辅助下坐站转移；家属陪同下短距离步行。');
+    await medical.getByLabel(/建议频次/).fill('每日 1 次，每周 5 天');
+    await medical.getByLabel(/建议时长/).fill('每次约 20–30 分钟');
+    await medical.getByLabel(/建议强度/).fill('低至中等强度，动作质量优先');
+    await medical.getByLabel(/^注意事项/).fill('需家属陪同；头晕、胸闷或明显不适立即停止并联系医护。');
+    await medical.getByLabel(/附件名称/).fill('端到端参考方案摘要（合成）.pdf');
+    await medical.getByRole('button', { name: '保存参考方案' }).click();
+    await waitForText(medical, '参考方案已保存');
+    await waitForText(medical, '资料完整');
+    await waitForText(medical, '有效参考方案 1 份');
+    check('新增参考方案后资料完整性通过（资料完整）', (await medical.getByText(/AI 与人工草案将在后续切片接入/).count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '11c-medical-readiness-ready.png'), fullPage: true });
+
+    await medical.getByRole('button', { name: /更正评估/ }).click();
+    await waitForText(medical, '更正临床评估');
+    await medical.getByLabel(/健康概况/).fill('端到端评估（医护更正补充）：目前可独立行走，需继续肌力训练。');
+    await medical.getByLabel(/更正原因/).fill('补充功能变化与当前行走能力');
+    await medical.getByRole('button', { name: '保存更正' }).click();
+    await waitForText(medical, '评估更正已保存');
+    await waitForText(medical, /历史版本（1 份/);
+    check('更正评估生成新当前版本并保留历史版本', (await medical.getByText('当前有效').count()) > 0 && (await medical.getByText(/历史版本（1 份/).count()) > 0);
+    await medical.screenshot({ path: path.join(ARTIFACT_DIR, '11d-medical-assessment-corrected.png'), fullPage: true });
+
     // 11. 患者能看到医护修改后的健康概况
     await gotoAndSettle(patient, '/app/profile');
     await waitForText(patient, '医护补充');
     check('医护修改对患者可见', true);
+    await gotoAndSettle(patient, '/app/clinical');
+    await waitForText(patient, '评估与方案');
+    await waitForText(patient, '端到端评估（医护更正补充）');
+    await waitForText(patient, '脑卒中后居家功能训练参考方案（端到端合成）');
+    check('患者端只读展示当前有效评估（更正后的版本）与参考方案', (await patient.getByText('历史版本').count()) === 0);
+    await patient.screenshot({ path: path.join(ARTIFACT_DIR, '11e-patient-clinical.png'), fullPage: true });
 
     // 12. 管理员按正常状态查询、停用患者 → 患者会话失效且不能登录
     await gotoAndSettle(admin, '/admin/accounts');
@@ -374,7 +428,7 @@ async function main() {
     check('使用临时密码可登录', true);
 
     // 14. 管理员拒绝另一个待审账号
-    const rejectCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' });
+    const rejectCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN', timezoneId: 'Asia/Shanghai' });
     const rejectPage = await rejectCtx.newPage();
     attachErrorCollectors(rejectPage, errors);
     await register(rejectPage, {
@@ -410,7 +464,7 @@ async function main() {
     check('医护访问管理员后台被重定向回医护工作台', true);
 
     // 16. 移动视口
-    const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'zh-CN' });
+    const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'zh-CN', timezoneId: 'Asia/Shanghai' });
     const mobile = await mobileCtx.newPage();
     attachErrorCollectors(mobile, errors);
     await login(mobile, 'e2e_patient', tempPassword);

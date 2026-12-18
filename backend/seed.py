@@ -11,12 +11,12 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
+from datetime import timedelta
 from pathlib import Path
 
 from . import config, security, timeutil
 from .db import connect, prepare_database
 from .services import accounts as account_svc
-from .services import patients as patient_svc
 
 DEMO_PATIENT_PASSWORD = "Patient@123"
 DEMO_MEDICAL_PASSWORD = "Medical@123"
@@ -133,12 +133,105 @@ def _insert_demo_patients(conn: sqlite3.Connection, admin: sqlite3.Row) -> dict:
     return {"created": created, "skipped": skipped}
 
 
+DEMO_CLINICAL = {
+    "patient_chen": {
+        "assessment": {
+            "source": "门诊评估（合成）",
+            "health_summary": "脑卒中后居家康复，右侧肢体活动受限，可在辅助下完成日常活动。",
+            "functional_status": "坐位平衡可，站立需辅助；右上肢抬举与抓握受限，步行需助行器短距离完成。",
+            "rehab_goals": "4 周内提高右上肢主动活动与坐站转移能力，降低跌倒风险。",
+            "precautions": "训练时需家属陪同；出现头晕、胸闷、明显乏力或肢体无力加重时立即停止并联系医护。",
+            "notes": "合成演示数据，仅用于演示资料完整性与后续计划流程。",
+        },
+        "reference": {
+            "title": "脑卒中后居家功能训练参考方案（合成）",
+            "source": "康复医学科参考方案（合成）",
+            "target_goals": "改善右上肢活动、坐站转移与日常生活活动参与。",
+            "activities": "坐位上肢抬举与抓握练习；辅助下坐站转移；家属陪同下短距离步行。",
+            "frequency": "每日 1 次，每周 5 天",
+            "duration": "每次约 20–30 分钟，可分次完成",
+            "intensity": "以可完成动作、轻微疲劳但可恢复为宜",
+            "precautions": "需家属陪同；头晕、胸闷或明显不适立即停止并联系医护。",
+        },
+    },
+    "patient_lin": {
+        "assessment": {
+            "source": "术后复评（合成）",
+            "health_summary": "腰椎术后居家康复，久坐后腰部酸胀，需逐步恢复核心与下肢功能。",
+            "functional_status": "可独立行走；核心稳定性不足，久坐后腰部酸胀；下肢肌力待恢复。",
+            "rehab_goals": "4 周内建立每日核心稳定训练习惯，改善久坐耐受与下肢肌力。",
+            "precautions": "避免弯腰搬重物；训练中如出现下肢麻木或疼痛加重请停止并联系医护。",
+            "notes": "合成演示数据，仅用于演示资料完整性与后续计划流程。",
+        },
+        "reference": {
+            "title": "腰椎术后核心稳定与下肢肌力训练参考方案（合成）",
+            "source": "康复医学科参考方案（合成）",
+            "target_goals": "提高核心稳定性与下肢肌力，改善久坐耐受。",
+            "activities": "腹式呼吸与核心激活；臀桥；直腿抬高；短时步行。",
+            "frequency": "每日 1 次，每周 5 天",
+            "duration": "每次约 20 分钟",
+            "intensity": "低至中等强度，动作质量优先",
+            "precautions": "避免弯腰搬重物；出现下肢麻木或疼痛加重立即停止并联系医护。",
+        },
+    },
+}
+
+
+def _ensure_demo_clinical(conn: sqlite3.Connection) -> dict:
+    """为已有演示患者补齐合成评估/参考方案（幂等；用于 --force 或重置后）。"""
+    created_assessments = 0
+    created_references = 0
+    now = timeutil.utcnow()
+    med = conn.execute("SELECT id FROM accounts WHERE role = 'medical' AND status = 'active' ORDER BY id LIMIT 1").fetchone()
+    if med is None:
+        return {"assessments": 0, "reference_plans": 0}
+    assessor_id = int(med["id"])
+    for username, data in DEMO_CLINICAL.items():
+        row = conn.execute(
+            "SELECT p.id FROM patients p JOIN accounts a ON a.id = p.account_id WHERE a.username = ?",
+            (username,),
+        ).fetchone()
+        if row is None:
+            continue
+        patient_id = int(row["id"])
+        if conn.execute("SELECT COUNT(*) AS n FROM assessments WHERE patient_id = ?", (patient_id,)).fetchone()["n"] == 0:
+            a = data["assessment"]
+            conn.execute(
+                """
+                INSERT INTO assessments(patient_id, assessed_at, assessor_account_id, source, health_summary,
+                                        functional_status, rehab_goals, precautions, notes, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    patient_id, timeutil.to_iso(now - timedelta(days=2)), assessor_id, a["source"], a["health_summary"],
+                    a["functional_status"], a["rehab_goals"], a["precautions"], a["notes"], timeutil.to_iso(now - timedelta(days=2)),
+                ),
+            )
+            created_assessments += 1
+        if conn.execute("SELECT COUNT(*) AS n FROM reference_plans WHERE patient_id = ?", (patient_id,)).fetchone()["n"] == 0:
+            r = data["reference"]
+            conn.execute(
+                """
+                INSERT INTO reference_plans(patient_id, title, source, target_goals, activities, frequency, duration,
+                                            intensity, precautions, recorded_by_account_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    patient_id, r["title"], r["source"], r["target_goals"], r["activities"], r["frequency"],
+                    r["duration"], r["intensity"], r["precautions"], assessor_id, timeutil.to_iso(now - timedelta(days=2)),
+                ),
+            )
+            created_references += 1
+    return {"assessments": created_assessments, "reference_plans": created_references}
+
+
 def seed_demo(conn: sqlite3.Connection, force: bool = False) -> dict:
     """写入演示账号；若已有非管理员账号且非 force，则跳过。调用方负责事务。"""
     admin = account_svc.ensure_admin(conn)
     non_admin = conn.execute("SELECT COUNT(*) AS n FROM accounts WHERE role != 'admin'").fetchone()["n"]
     if non_admin and not force:
-        return {"seeded": False, "reason": "已有非管理员账号，跳过演示种子", "medical": 0, "patients": 0}
+        clinical = _ensure_demo_clinical(conn)
+        return {"seeded": False, "reason": "已有非管理员账号，跳过账号种子；补齐演示临床资料", "medical": 0, "patients": 0, "clinical": clinical}
     if non_admin and force:
         # 补齐缺失项，不覆盖已有账号/密码
         now = timeutil.now_iso()
@@ -161,7 +254,8 @@ def seed_demo(conn: sqlite3.Connection, force: bool = False) -> dict:
     else:
         med = _insert_demo_medical(conn, admin)
     pat = _insert_demo_patients(conn, admin)
-    return {"seeded": True, "medical": med, "patients": pat}
+    clinical = _ensure_demo_clinical(conn)
+    return {"seeded": True, "medical": med, "patients": pat, "clinical": clinical}
 
 
 def reset_database() -> None:

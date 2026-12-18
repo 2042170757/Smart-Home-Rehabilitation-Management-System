@@ -100,4 +100,66 @@ MIGRATIONS = [
         END;
         """,
     ),
+    (
+        4,
+        "assessments_and_reference_plans",
+        """
+        CREATE TABLE assessments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id INTEGER NOT NULL REFERENCES patients(id),
+            assessed_at TEXT NOT NULL,
+            assessor_account_id INTEGER NOT NULL REFERENCES accounts(id),
+            source TEXT NOT NULL,
+            health_summary TEXT NOT NULL,
+            functional_status TEXT NOT NULL,
+            rehab_goals TEXT NOT NULL,
+            precautions TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT '',
+            supersedes_id INTEGER UNIQUE REFERENCES assessments(id),
+            correction_reason TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_assessments_patient ON assessments(patient_id, assessed_at DESC, id DESC);
+
+        CREATE TABLE reference_plans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            patient_id INTEGER NOT NULL REFERENCES patients(id),
+            title TEXT NOT NULL,
+            source TEXT NOT NULL,
+            target_goals TEXT NOT NULL,
+            activities TEXT NOT NULL,
+            frequency TEXT NOT NULL,
+            duration TEXT NOT NULL,
+            intensity TEXT NOT NULL,
+            precautions TEXT NOT NULL,
+            attachment_name TEXT,
+            recorded_by_account_id INTEGER NOT NULL REFERENCES accounts(id),
+            supersedes_id INTEGER UNIQUE REFERENCES reference_plans(id),
+            correction_reason TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_reference_plans_patient ON reference_plans(patient_id, created_at DESC, id DESC);
+
+        CREATE TRIGGER trg_assessments_no_update
+        BEFORE UPDATE ON assessments
+        BEGIN
+            SELECT RAISE(ABORT, 'assessments are append-only');
+        END;
+        CREATE TRIGGER trg_assessments_no_delete
+        BEFORE DELETE ON assessments
+        BEGIN
+            SELECT RAISE(ABORT, 'assessments are append-only');
+        END;
+        CREATE TRIGGER trg_reference_plans_no_update
+        BEFORE UPDATE ON reference_plans
+        BEGIN
+            SELECT RAISE(ABORT, 'reference_plans are append-only');
+        END;
+        CREATE TRIGGER trg_reference_plans_no_delete
+        BEFORE DELETE ON reference_plans
+        BEGIN
+            SELECT RAISE(ABORT, 'reference_plans are append-only');
+        END;
+        """,
+    ),
 ]
