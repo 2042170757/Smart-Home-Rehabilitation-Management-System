@@ -60,3 +60,11 @@ def llm_gateway_url() -> str:
 
 def llm_internal_token() -> str:
     return os.getenv("LLM_INTERNAL_TOKEN", "jiakang-local-internal-token")
+
+
+def llm_timeout_seconds() -> int:
+    return max(5, _int_env("LLM_TIMEOUT_SECONDS", 120))
+
+
+def llm_health_timeout_seconds() -> int:
+    return max(1, _int_env("LLM_HEALTH_TIMEOUT_SECONDS", 3))

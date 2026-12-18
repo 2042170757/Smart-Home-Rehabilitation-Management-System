@@ -7,7 +7,8 @@
 - **S0 文档基线已完成**：需求分析报告、实施计划、任务跟踪表、改造总体方案、预览 PDF 与 README 已按确认口径修订并推送。
 - **P0 切片 1 已完成**：账号注册审核、内置管理员、登录会话与限流、三类角色与对象级权限、患者档案、提醒偏好版本化、审计；家康品牌壳与患者/医护/管理员页面已替换旧儿童脊柱前端。
 - **P0 切片 2 已完成**：临床评估与参考方案（只追加、更正保留历史）、资料完整性检查、医护患者详情与临床录入/更正 UI、患者端「评估与方案」只读页；演示种子为部分患者补齐合成临床资料。
-- 仍按切片推进：切片 3 LLM 网关 → 4 计划审核 → 5 执行反馈 → 6 规则跟进消息 → 7 阶段画像迭代 → 8 P0 验收 → P1。当前页面中未开放的能力均明确标注“后续切片”，不会伪装成已完成。
+- **P0 切片 3 已完成**：内部结构化 LLM 网关（`plan-draft` / `stage-analysis` / `adjustment-draft`）、`x-internal-token`、提示版本、输出 Schema 校验与自动纠错重试、`llm_invocations` 调用审计、健康检查与医护工作台 AI 网关状态卡（支持 `LLM_MOCK=1` 离线测试/演示）。
+- 仍按切片推进：切片 4 计划审核 → 5 执行反馈 → 6 规则跟进消息 → 7 阶段画像迭代 → 8 P0 验收 → P1。当前页面中未开放的能力均明确标注“后续切片”，不会伪装成已完成。
 - 旧「小柱 / 儿童脊柱」家长端、家庭码、量表/打卡/处方、旧接口与旧测试已移除；旧软著等历史材料保留不参与运行。
 
 ## 已确认口径
@@ -33,7 +34,7 @@ npm run dev:all
 
 - 前端：http://localhost:5175
 - Python 数据/业务后端：http://localhost:8000（健康检查 `/api/health`，Swagger `/api/docs`）
-- Node LLM 网关：http://localhost:8002（切片 1 为占位健康服务，旧聊天/WS 接口已移除；切片 3 启用内部结构化接口；当前前端不依赖）
+- Node LLM 网关：http://localhost:8002（内部结构化接口，由后端通过内部 token 调用；浏览器不直接访问）
 - 重置演示数据（会先备份旧库到 `backend/data/legacy/`）：`npm run seed:reset`（建议先停服务）
 
 ### 演示账号（合成，仅本地演示）
@@ -55,7 +56,8 @@ npm run dev:all
 3. 患者/家属审核通过后登录 → 首次进入 `/app/profile` 补全档案（姓名、性别、出生日期、联系方式、健康概况、康复注意事项）→ 保存提醒偏好（每次保存生成新版本）→ `/app/home`；
 4. 医护审核通过后登录 → `/workbench` → `/workbench/patients` 查看全部患者 → 档案详情与协助编辑；
 5. 医护在患者详情查看「资料完整性检查」→ 新增评估 / 新增参考方案 → 资料完整 → 更正评估（历史版本保留）；患者端 `/app/clinical` 只读查看当前有效内容；
-6. 管理员停用账号后旧会话立即失效；重置密码返回一次性临时密码；越权访问会被后端拒绝并重定向到各自入口。
+6. 医护工作台显示「AI 网关状态」（已连接/不可达、模式、模型、提示版本）；仅代表网关与配置状态，不代表已生成计划；
+7. 管理员停用账号后旧会话立即失效；重置密码返回一次性临时密码；越权访问会被后端拒绝并重定向到各自入口。
 
 尚未实现（后续切片）：计划草案/审核/任务、患者反馈、规则跟进/消息、阶段快照/AI 分析。
 
@@ -64,12 +66,12 @@ npm run dev:all
 ```bash
 npm run build                 # TypeScript + Vite 生产构建
 npm run lint                  # ESLint（0 error）
-npm run test:api              # 后端 pytest（切片 1–2：18 项，临时 SQLite）
-npm test                      # Vitest（服务端 LLM 客户端基线测试 + 前端纯函数/展示测试，83 项）
-npm run test:e2e              # 隔离后端/Vite + 本机 Chrome/Edge 真实点击，切片 1–2：36 项检查
+npm run test:api              # 后端 pytest（切片 1–3：28 项，临时 SQLite）
+npm test                      # Vitest（LLM 客户端/结构化网关 + 前端纯函数/展示测试，91 项）
+npm run test:e2e              # 隔离后端/Vite/mock 网关 + 本机 Chrome/Edge 真实点击，切片 1–3：37 项检查
 ```
 
-`npm run test:e2e` 不依赖已启动的服务：会启动临时端口（默认 API 8013 / Web 5177）、临时 SQLite 与 mock 数据，不污染默认库；可用 `E2E_API_PORT`、`E2E_WEB_PORT`、`CHROME_PATH` 覆盖。截图输出到 `.work/e2e/`（不入库）。当前 E2E 覆盖：注册→待审核被拒登录→管理员通过→患者登录补全档案/偏好→首页；医护注册/通过/登录→查看与编辑患者档案→新增评估/参考方案→资料完整→更正评估→患者只读查看；管理员停用/启用/重置密码/拒绝；三类角色越权重定向；390×844 手机视口无横向滚动；无 pageerror/console error。
+`npm run test:e2e` 不依赖已启动的服务：会启动临时端口（默认 API 8013 / Web 5177 / LLM mock 8014）、临时 SQLite 与 mock 数据，不污染默认库；可用 `E2E_API_PORT`、`E2E_WEB_PORT`、`E2E_LLM_PORT`、`CHROME_PATH` 覆盖。截图输出到 `.work/e2e/`（不入库）。当前 E2E 覆盖：注册→待审核被拒登录→管理员通过→患者登录补全档案/偏好→首页；医护注册/通过/登录→查看与编辑患者档案→新增评估/参考方案→资料完整→更正评估→患者只读查看；医护工作台 AI 网关连接状态（mock）；管理员停用/启用/重置密码/拒绝；三类角色越权重定向；390×844 手机视口无横向滚动；无 pageerror/console error。
 
 > 切片 2 起，每片都必须重新跑上述门禁 + 该切片新增的浏览器点击路径；上一片未通过不进入下一片。
 
@@ -84,14 +86,16 @@ FastAPI + SQLite（:8000，唯一业务事实源）
   （后续切片：临床/计划/反馈/规则/消息/快照/LLM 编排）
         │ 内部 HTTP（x-internal-token，切片 3 起）
         ▼
-Node LLM 网关（:8002）
-  plan-draft / stage-analysis / adjustment-draft（P1：care-suggestion / action-tip）
+Node 内部 LLM 网关（:8002，x-internal-token）
+  plan-draft / stage-analysis / adjustment-draft（提示版本 + 严格 Schema/证据校验 + 1 次纠正重试）
+  DeepSeek（llmClient：超时/重试/模型回退/预算扩容）；LLM_MOCK=1 为确定性 mock
 ```
 
 - **认证**：用户名 + PBKDF2-HMAC-SHA256（24 万次、随机盐）；HttpOnly + SameSite=Lax 会话 Cookie；空闲 30 分钟滑动过期、最长 12 小时；停用/改密/重置撤销会话；登录失败 5 次/10 分钟限流。
 - **权限**：患者/家属仅 `/api/patient/*` 且只访问本人；医护仅 `/api/medical/*` 可访问全部患者；管理员仅 `/api/admin/*` 账号与账号/配置审计（不含临床正文）。未登录 401、越权 403；`/api/patient/*` 患者 ID 从会话推导。
 - **审计**：`audit_logs` 只追加（SQLite 触发器禁 UPDATE/DELETE）；记录操作者、角色、动作、对象、前后摘要、原因、请求 ID、IP、时间；管理员审计接口仅返回账号/认证类记录。
-- **数据**：SQLite `schema_migrations` 版本化；v3 为账号/会话/患者/偏好/审计，v4 为评估与参考方案（只追加触发保护）；旧儿童库启动时自动备份到 `backend/data/legacy/rehab-v2-legacy-*.db` 后新建。
+- **数据**：SQLite `schema_migrations` 版本化；v3 为账号/会话/患者/偏好/审计，v4 为评估与参考方案（只追加触发保护），v5 为 `llm_invocations` 调用审计；旧儿童库启动时自动备份到 `backend/data/legacy/rehab-v2-legacy-*.db` 后新建。
+- **LLM 调用边界**：浏览器只调用 Python；Python 以内部 token 调 Node 网关；Node 只接受结构化任务并校验输出；任一环节失败（未配置/超时/不可达/输出结构或证据非法）都写失败审计并返回明确错误，不产生半成品计划；计划/阶段分析业务接入在后续切片，当前仅提供网关与状态可见。
 
 ## 交付与执行文档
 
@@ -107,7 +111,6 @@ Node LLM 网关（:8002）
 
 | 切片 | 内容 |
 |---|---|
-| 3 | Node 结构化 LLM 网关、提示版本、调用审计与降级 |
 | 4 | 计划版本、人工/AI 草案、提交冻结、审核生效、任务实例、差异/历史、患者当前计划 |
 | 5 | 任务三态反馈、标签、本人/家属代填、更正/补录、不适上报、历史回放 |
 | 6 | 规则引擎 T-01～T-06、去重冷却、跟进状态机/时间线、偏好内移动提醒（不自动加频）、站内消息、管理员配置 |
@@ -127,6 +130,6 @@ Node LLM 网关（:8002）
 
 - `src/`：前端（`pages/auth`、`pages/patient`、`pages/medical`、`pages/admin`、`stores`、`services`、`lib`、`components`）
 - `backend/`：FastAPI + SQLite（`app.py`、`db.py`、`migrations.py`、`services/`、`routers/`、`tests/`、`seed.py`）；详见 [backend/README.md](backend/README.md)
-- `server/`：Node LLM 网关（切片 3 改造为内部结构化接口；当前保留旧 LLM 客户端测试）
+- `server/`：Node 内部 LLM 网关（结构化路由、提示版本、Schema 校验、mock、调用测试）；详见 [server/README.md](server/README.md)
 - `交付文档/`：需求、实施计划、任务跟踪表、改造方案与预览 PDF
 - `scripts/`：`dev-all` / `run-backend` / `e2e` / `python-runtime`

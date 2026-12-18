@@ -162,4 +162,33 @@ MIGRATIONS = [
         END;
         """,
     ),
+    (
+        5,
+        "llm_invocations",
+        """
+        CREATE TABLE llm_invocations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            purpose TEXT NOT NULL,
+            patient_id INTEGER REFERENCES patients(id),
+            model TEXT,
+            prompt_version TEXT,
+            input_hash TEXT NOT NULL,
+            input_summary_json TEXT,
+            output_json TEXT,
+            status TEXT NOT NULL CHECK (status IN ('pending', 'success', 'invalid_output', 'timeout', 'error')),
+            error_code TEXT,
+            error_message TEXT,
+            latency_ms INTEGER,
+            retry_count INTEGER NOT NULL DEFAULT 0,
+            related_type TEXT,
+            related_id TEXT,
+            created_by_account_id INTEGER REFERENCES accounts(id),
+            created_at TEXT NOT NULL,
+            finished_at TEXT
+        );
+        CREATE INDEX idx_llm_invocations_patient ON llm_invocations(patient_id, created_at DESC, id DESC);
+        CREATE INDEX idx_llm_invocations_purpose ON llm_invocations(purpose, created_at DESC);
+        CREATE INDEX idx_llm_invocations_related ON llm_invocations(related_type, related_id);
+        """,
+    ),
 ]

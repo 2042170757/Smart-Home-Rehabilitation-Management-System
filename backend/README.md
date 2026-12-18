@@ -1,6 +1,6 @@
 # 家康后端（FastAPI + SQLite）
 
-P0 切片 1–2：账号注册审核、三类角色与对象级权限、患者档案、提醒偏好版本化、审计；临床评估、参考方案（只追加/更正）与资料完整性检查。计划审核、反馈、规则跟进、阶段画像等将在后续切片接入。
+P0 切片 1–3：账号注册审核、三类角色与对象级权限、患者档案、提醒偏好版本化、审计；临床评估、参考方案（只追加/更正）与资料完整性检查；内部结构化 LLM 网关调用与 `llm_invocations` 审计。计划审核、反馈、规则跟进、阶段画像等将在后续切片接入。
 
 ## 启动
 
@@ -30,6 +30,10 @@ npm run dev:all            # 后端 :8000 + Node LLM 网关 :8002 + Vite :5175
 | `SESSION_ABSOLUTE_HOURS` | `12` | 会话绝对最长有效期 |
 | `COOKIE_SECURE` | `0` | 部署 HTTPS 时设 1 |
 | `SESSION_COOKIE_NAME` | `jiakang_session` | HttpOnly 会话 Cookie 名 |
+| `LLM_GATEWAY_URL` | `http://127.0.0.1:8002` | 内部 LLM 网关地址（仅后端调用；浏览器不直接访问） |
+| `LLM_INTERNAL_TOKEN` | `jiakang-local-internal-token` | 后端与网关共享的内部令牌，生产必须覆盖 |
+| `LLM_TIMEOUT_SECONDS` | `120` | 后端等待网关的超时（覆盖网关到 DeepSeek 的多次尝试） |
+| `LLM_HEALTH_TIMEOUT_SECONDS` | `3` | `/api/health/llm` 探测超时 |
 
 真实 DeepSeek 密钥、内部 LLM token 等只放在 `server/.env` / 环境变量中，不写入仓库。
 
@@ -67,8 +71,17 @@ npm run dev:all            # 后端 :8000 + Node LLM 网关 :8002 + Vite :5175
 | `POST /api/medical/patients/{id}/assessments` / `POST /api/medical/assessments/{id}/correct` | 新增/更正评估；更正必须填原因，旧版保留 |
 | `POST /api/medical/patients/{id}/reference-plans` / `POST /api/medical/reference-plans/{id}/correct` | 新增/更正参考方案；旧版保留 |
 | `GET /api/patient/clinical` | 患者只读本人当前有效评估与参考方案（不返回历史版本） |
+| `GET /api/health/llm` | 内部 LLM 网关健康摘要（reachable/mode/llm/model/prompt_versions；不含令牌）；不可达时 200 + `reachable:false` |
 
 > 注册/登录/当前用户等返回结构见 `src/types/auth.ts` 与 `backend/schemas.py`；未列出的旧 `/api/integration/*`、家庭码与量表/打卡/处方接口已全部移除。
+
+## 内部结构化 LLM 调用（切片 3）
+
+- 服务实现：`backend/services/llm_gateway.py` 的 `call_llm(conn, purpose, payload, patient_id=..., related_type=..., related_id=..., created_by_account_id=...)`。
+- 用途（当前仅网关层，业务编排在后续切片）：`plan-draft`、`stage-analysis`、`adjustment-draft`；调用 `POST {LLM_GATEWAY_URL}/internal/llm/{purpose}`，带 `x-internal-token`。
+- 每次调用先写 `llm_invocations` (`pending`)，再更新为 `success` / `invalid_output` / `timeout` / `error`；记录提示版本、模型、输出、错误码、耗时、自动重试次数、关联对象、调用账号、输入哈希与结构摘要（摘要不含完整患者文本）。成功输出保存在 `output_json`；失败不产生业务计划/分析。
+- 错误映射：`LLM_TIMEOUT` → 504；`LLM_NOT_CONFIGURED`/`LLM_UNAVAILABLE`/`LLM_GATEWAY_UNAUTHORIZED` → 503；`LLM_INVALID_OUTPUT` → 422；其他上游失败 → 502 `LLM_UPSTREAM_ERROR`；错误消息明确告知“未生成任何计划”，前端/流程可转人工编写。
+- 输入输出契约、提示版本与校验在 `server/llm/`（见 [server/README.md](../server/README.md)）；`LLM_MOCK=1` 仅用于测试/离线演示。
 
 ## 测试
 
@@ -77,7 +90,7 @@ python -m pytest backend/tests -q       # 15+ 项：注册审核/登录会话/�
 node scripts/e2e.mjs                     # 隔离后端+Vite+浏览器真实点击（详见根 README）
 ```
 
-- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`；当前切片 1–2 共 18 项 pytest。
+- 测试使用临时 SQLite，不污染 `backend/data/rehab.db`；`REHAB_AUTO_SEED=0`；当前切片 1–3 共 28 项 pytest。
 - 并发/去重/快照不可变/证据校验等约束随对应切片补充；已有权限与审计约束为后续基础。
 
 ## 目录
@@ -90,6 +103,7 @@ backend/
   services/accounts.py    # 注册审核、会话、管理员账号管理、限流
   services/patients.py    # 患者档案、提醒偏好、医护患者列表
   services/clinical.py    # 评估/参考方案（只追加/更正）、资料完整性、患者只读
+  services/llm_gateway.py # 内部 LLM 网关调用、llm_invocations 审计、错误映射、健康检查
   routers/auth.py|admin.py|patient.py|medical.py
   seed.py                 # 合成演示种子 / --reset / --force
   tests/                  # pytest

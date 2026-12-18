@@ -7,6 +7,7 @@ import type {
   AssessmentPayload,
   AuditItem,
   ClinicalBundle,
+  LlmHealth,
   MedicalHomeResponse,
   MedicalPatientSummary,
   PatientClinicalResponse,
@@ -104,4 +105,8 @@ export const medicalApi = {
       method: 'POST',
       body: payload,
     }),
+};
+
+export const healthApi = {
+  llm: () => apiRequest<LlmHealth>('/health/llm'),
 };

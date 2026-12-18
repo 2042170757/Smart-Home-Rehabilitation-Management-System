@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, ArrowRight, ClipboardCheck, ClipboardList, HeartPulse, RefreshCw, Stethoscope, UsersRound } from 'lucide-react';
+import { AlertCircle, ArrowRight, Bot, ClipboardCheck, ClipboardList, FileText, HeartPulse, RefreshCw, Stethoscope, UsersRound } from 'lucide-react';
 import { AppShell } from '../../components/layout/AppShell';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
-import { medicalApi } from '../../services/authApi';
+import { healthApi, medicalApi } from '../../services/authApi';
 import { errorMessage } from '../../services/http';
-import type { MedicalHomeResponse } from '../../types/auth';
+import type { LlmHealth, MedicalHomeResponse } from '../../types/auth';
 
 const UPCOMING = [
   { title: '待审核计划 / 调整草案', desc: '人工/AI 草案提交后进入审核队列；未审核不生效。', icon: ClipboardCheck },
@@ -19,6 +19,9 @@ export function MedicalHomePage() {
   const [data, setData] = useState<MedicalHomeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [llm, setLlm] = useState<LlmHealth | null>(null);
+  const [llmError, setLlmError] = useState('');
+  const [llmLoading, setLlmLoading] = useState(true);
 
   const load = async () => {
     setLoading(true);
@@ -32,6 +35,18 @@ export function MedicalHomePage() {
     }
   };
 
+  const loadLlm = async () => {
+    setLlmLoading(true);
+    setLlmError('');
+    try {
+      setLlm(await healthApi.llm());
+    } catch (err) {
+      setLlmError(errorMessage(err, '检查 AI 网关状态失败'));
+    } finally {
+      setLlmLoading(false);
+    }
+  };
+
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
@@ -40,8 +55,17 @@ export function MedicalHomePage() {
         if (!cancelled) setData(result);
       } catch (err) {
         if (!cancelled) setError(errorMessage(err, '加载工作台失败，请重试'));
+      }
+      try {
+        const result = await healthApi.llm();
+        if (!cancelled) setLlm(result);
+      } catch (err) {
+        if (!cancelled) setLlmError(errorMessage(err, '检查 AI 网关状态失败'));
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          setLlmLoading(false);
+        }
       }
     };
     void run();
@@ -154,6 +178,15 @@ export function MedicalHomePage() {
               </div>
             </div>
             <div className="flex items-start gap-2.5 rounded-xl bg-[var(--bg-subtle)] px-3.5 py-3">
+              <FileText size={17} className="text-[var(--color-primary)] mt-0.5 shrink-0" />
+              <div>
+                <div className="text-sm font-semibold text-[var(--text-primary)]">临床评估、参考方案与资料完整性</div>
+                <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+                  在患者详情新增/更正评估与参考方案（只追加、旧版保留），查看四项资料完整性；患者端只读查看当前有效内容。
+                </p>
+              </div>
+            </div>
+            <div className="flex items-start gap-2.5 rounded-xl bg-[var(--bg-subtle)] px-3.5 py-3">
               <ShieldCheckIcon />
               <div>
                 <div className="text-sm font-semibold text-[var(--text-primary)]">账号权限与操作留痕</div>
@@ -165,18 +198,75 @@ export function MedicalHomePage() {
           </div>
         </Card>
 
-        <Card variant="subtle" padding="lg">
-          <h2 className="text-sm font-bold text-[var(--text-primary)]">后续切片将开放</h2>
-          <ul className="mt-3 space-y-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-            <li>· 临床评估、参考方案与资料完整性检查</li>
-            <li>· 康复计划草案（人工/AI）、审核与生效</li>
-            <li>· 患者三态反馈、规则跟进与站内消息</li>
-            <li>· 阶段画像、证据校验与计划调整审核</li>
-          </ul>
-          <p className="mt-3 text-[11px] leading-relaxed text-[var(--text-muted)]">
-            这些模块将依赖同一套权限、审计与患者档案；不会改变当前已确认的账号与共享患者池口径。
-          </p>
-        </Card>
+        <div className="space-y-5">
+          <Card variant="default" padding="lg">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-1.5 text-sm font-bold text-[var(--text-primary)]">
+                <Bot size={16} className="text-[var(--color-primary)]" />
+                AI 网关状态
+              </h2>
+              <button
+                type="button"
+                onClick={() => void loadLlm()}
+                disabled={llmLoading}
+                className="inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-[var(--bg-subtle)] text-[11px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              >
+                <RefreshCw size={12} className={llmLoading ? 'animate-spin' : ''} />
+                刷新状态
+              </button>
+            </div>
+            {llmLoading ? (
+              <p className="mt-3 text-xs text-[var(--text-muted)]">正在检查内部 LLM 网关…</p>
+            ) : llmError ? (
+              <div role="alert" className="mt-3 rounded-xl border border-[var(--status-amber-200)] bg-[var(--status-amber-50)] px-3 py-2.5 text-xs text-[var(--status-amber-700)]">
+                无法检查 AI 网关：{llmError}
+              </div>
+            ) : llm ? (
+              <div className="mt-3 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${llm.reachable ? 'bg-[var(--color-success-light)] text-[var(--color-success)]' : 'bg-[var(--color-danger-light)] text-[var(--color-danger)]'}`}>
+                    {llm.reachable ? '已连接' : '不可达'}
+                  </span>
+                  {llm.reachable && (
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--color-info-light)] text-[var(--color-info)]">
+                      {llm.mode === 'mock' ? '离线 mock（仅测试/演示）' : llm.mode === 'deepseek' ? 'DeepSeek' : llm.mode || '未知模式'}
+                    </span>
+                  )}
+                  {llm.reachable && (
+                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${llm.llm ? 'bg-[var(--color-success-light)] text-[var(--color-success)]' : 'bg-[var(--status-amber-100)] text-[var(--status-amber-700)]'}`}>
+                      {llm.llm ? '模型已配置' : '模型未配置'}
+                    </span>
+                  )}
+                </div>
+                {llm.reachable ? (
+                  <dl className="space-y-1.5 text-[11px]">
+                    <div className="flex justify-between gap-2"><dt className="text-[var(--text-muted)]">模型</dt><dd className="font-medium text-[var(--text-secondary)] text-right break-all">{llm.model || '—'}</dd></div>
+                    <div className="flex justify-between gap-2"><dt className="text-[var(--text-muted)]">提示版本</dt><dd className="font-medium text-[var(--text-secondary)] text-right">{(llm.prompt_versions && Object.values(llm.prompt_versions).join(' / ')) || '—'}</dd></div>
+                    <div className="flex justify-between gap-2"><dt className="text-[var(--text-muted)]">用途</dt><dd className="font-medium text-[var(--text-secondary)] text-right">计划草案 / 阶段分析 / 调整草案</dd></div>
+                  </dl>
+                ) : (
+                  <p className="text-xs text-[var(--text-secondary)]">{llm.error || '网关不可达；仍可由医护人工编写（后续切片）。'}</p>
+                )}
+                <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                  浏览器不直接访问模型；仅后端通过内部令牌调用。AI 输出只是供医护审核的草案/分析，未审核不生效。模型超时、不可用或结构/证据校验失败时不会生成任何计划，可改由人工编写。
+                </p>
+              </div>
+            ) : null}
+          </Card>
+
+          <Card variant="subtle" padding="lg">
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">后续切片将开放</h2>
+            <ul className="mt-3 space-y-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+              <li>· 康复计划草案（人工/AI）、审核与生效</li>
+              <li>· 患者三态反馈、更正补录、不适上报</li>
+              <li>· 规则跟进、站内消息与提醒调整</li>
+              <li>· 阶段画像、证据校验与计划调整审核</li>
+            </ul>
+            <p className="mt-3 text-[11px] leading-relaxed text-[var(--text-muted)]">
+              这些模块将依赖同一套权限、审计与患者档案；不会改变当前已确认的账号与共享患者池口径。
+            </p>
+          </Card>
+        </div>
       </div>
     </AppShell>
   );

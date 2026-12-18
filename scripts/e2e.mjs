@@ -9,7 +9,8 @@
  *
  * 不写默认数据库；不读取真实密钥；无需预先启动服务。
  * 用法：node scripts/e2e.mjs
- * 环境变量：E2E_API_PORT（默认 8013）、E2E_WEB_PORT（默认 5177）、CHROME_PATH（可选）
+ * 同时启动 LLM_MOCK=1 的内部 LLM 网关（默认 :8014），验证医护工作台的 AI 网关状态卡。
+ * 环境变量：E2E_API_PORT（默认 8013）、E2E_WEB_PORT（默认 5177）、E2E_LLM_PORT（默认 8014）、CHROME_PATH（可选）
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,6 +23,8 @@ import { findPython } from './python-runtime.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const API_PORT = Number(process.env.E2E_API_PORT || 8013);
 const WEB_PORT = Number(process.env.E2E_WEB_PORT || 5177);
+const LLM_PORT = Number(process.env.E2E_LLM_PORT || 8014);
+const INTERNAL_TOKEN = 'e2e-internal-token';
 const BASE = `http://127.0.0.1:${WEB_PORT}`;
 const ADMIN_PASSWORD = 'Admin@123456';
 const ARTIFACT_DIR = path.join(root, '.work', 'e2e');
@@ -174,11 +177,17 @@ async function main() {
   if (!python.ok) throw new Error('未找到可用的 Python 或缺少 FastAPI/uvicorn');
   const browserPath = findBrowser();
   if (!browserPath) throw new Error('未找到 Chrome/Edge；请设置 CHROME_PATH');
-  for (const p of [API_PORT, WEB_PORT]) {
+  for (const p of [API_PORT, WEB_PORT, LLM_PORT]) {
     if (!(await portFree(p))) throw new Error(`测试端口 ${p} 被占用；请设置 E2E_API_PORT / E2E_WEB_PORT 后重试`);
   }
 
-  console.log(`启动隔离后端 :${API_PORT}（临时库）与前端 :${WEB_PORT} …`);
+  console.log(`启动隔离后端 :${API_PORT}（临时库）、前端 :${WEB_PORT} 与 LLM mock 网关 :${LLM_PORT} …`);
+  const llmGateway = startProcess(
+    'llm',
+    process.execPath,
+    [path.join(root, 'node_modules/tsx/dist/cli.mjs'), path.join(root, 'server/index.ts')],
+    { LLM_GATEWAY_PORT: String(LLM_PORT), LLM_MOCK: '1', LLM_INTERNAL_TOKEN: INTERNAL_TOKEN },
+  );
   const backend = startProcess(
     'api',
     python.command,
@@ -188,6 +197,8 @@ async function main() {
       REHAB_AUTO_SEED: '0',
       ADMIN_USERNAME: 'admin',
       ADMIN_INITIAL_PASSWORD: ADMIN_PASSWORD,
+      LLM_GATEWAY_URL: `http://127.0.0.1:${LLM_PORT}`,
+      LLM_INTERNAL_TOKEN: INTERNAL_TOKEN,
       PYTHONUNBUFFERED: '1',
     },
   );
@@ -197,6 +208,7 @@ async function main() {
   });
 
   try {
+    await waitForHttp(`http://127.0.0.1:${LLM_PORT}/health`);
     await waitForHttp(`http://127.0.0.1:${API_PORT}/api/health`);
     await waitForHttp(`${BASE}/login`);
     await sleep(600);
@@ -306,7 +318,11 @@ async function main() {
     await waitForText(medical, '医护工作台');
     await waitForText(medical, '端到端医生');
     await waitForText(medical, '可见患者');
+    await waitForText(medical, 'AI 网关状态');
+    await waitForText(medical, '已连接');
+    await waitForText(medical, '离线 mock（仅测试/演示）');
     check('医护登录进入工作台并显示共享患者数', (await medical.getByText('可见患者').count()) > 0);
+    check('医护工作台显示 AI 网关已连接（mock 模式，浏览器不直接调用模型）', (await medical.getByText('离线 mock（仅测试/演示）').count()) > 0);
     await medical.screenshot({ path: path.join(ARTIFACT_DIR, '09-medical-home.png'), fullPage: true });
     await medical.getByRole('link', { name: /查看患者/ }).click();
     await medical.waitForURL('**/workbench/patients', { timeout: 10000 });
@@ -493,6 +509,7 @@ async function main() {
     console.error('\nE2E 运行异常：', err);
     console.error('后端日志尾部：\n', backend.getLog?.().slice(-3000));
     console.error('前端日志尾部：\n', vite.getLog?.().slice(-2000));
+    console.error('LLM 网关日志尾部：\n', llmGateway.getLog?.().slice(-1000));
     process.exitCode = 1;
   } finally {
     try {
@@ -502,6 +519,7 @@ async function main() {
     }
     killTree(vite);
     killTree(backend);
+    killTree(llmGateway);
     await sleep(500);
     try {
       fs.rmSync(TMP_DIR, { recursive: true, force: true });

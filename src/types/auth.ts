@@ -269,3 +269,16 @@ export interface PatientClinicalResponse {
   reference_plans: ReferencePlan[];
   notice: string;
 }
+
+export interface LlmHealth {
+  reachable: boolean;
+  llm: boolean;
+  mode?: 'mock' | 'deepseek' | 'unknown' | string;
+  model?: string;
+  fallback_model?: string;
+  prompt_versions?: Record<string, string>;
+  purposes?: string[];
+  error?: string;
+  status?: string;
+  service?: string;
+}

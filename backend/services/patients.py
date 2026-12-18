@@ -367,5 +367,5 @@ def medical_home(conn: sqlite3.Connection, account: sqlite3.Row) -> dict:
         "account": account_public(account),
         "patient_count": int(patient_count),
         "todo": {"pending_reviews": 0, "pending_followups": 0, "high_priority_followups": 0},
-        "notice": "当前为账号与档案底座阶段；临床资料、计划审核与跟进工作台将在后续切片接入。",
+        "notice": "当前已开放：患者档案、临床评估与参考方案、资料完整性检查；计划草案/审核、反馈与跟进将在后续切片接入。",
     }
